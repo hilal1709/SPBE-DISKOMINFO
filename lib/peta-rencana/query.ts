@@ -28,6 +28,10 @@ export const yearsOf = (period: string) => {
   return start && end ? Array.from({ length: end - start + 1 }, (_, i) => String(start + i)) : [];
 };
 
+/** Tahun salinan tetap ditampilkan bersama rentang periode baru. */
+export const yearsWithRecords = (period: string, rows: readonly { period: string; year: number }[]) =>
+  [...new Set([...yearsOf(period), ...rows.filter((r) => r.period === period).map((r) => String(r.year))])].sort();
+
 export function filterFromParams(params: URLSearchParams, defaultPeriod: string, sasaranList: readonly string[]): RencanaFilter {
   const list = (key: string) => params.get(key)?.split(",").filter(Boolean) ?? [];
   return {
@@ -41,9 +45,9 @@ export function filterFromParams(params: URLSearchParams, defaultPeriod: string,
 }
 
 /** Buang nilai URL yang tidak dikenal agar tidak menjadi chip kosong. */
-export function sanitizeFilter(f: RencanaFilter, valid: { periods: string[]; defaultPeriod: string; pd: Set<string>; sasaran: Set<string>; muatan: Set<string>; status: Set<string> }): RencanaFilter {
+export function sanitizeFilter(f: RencanaFilter, valid: { periods: string[]; defaultPeriod: string; pd: Set<string>; sasaran: Set<string>; muatan: Set<string>; status: Set<string>; rows?: readonly { period: string; year: number }[] }): RencanaFilter {
   const period = valid.periods.includes(f.period) ? f.period : valid.defaultPeriod;
-  const years = new Set(yearsOf(period));
+  const years = new Set(yearsWithRecords(period, valid.rows ?? []));
   return {
     period,
     tahun: f.tahun.filter((v) => years.has(v)),

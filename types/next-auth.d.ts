@@ -7,10 +7,11 @@ declare module "next-auth" {
     role: Role;
     opdId?: string;
     sid?: string;
+    period?: string;
   }
 
   interface Session {
-    user: { id: string; role: Role; opdId?: string; sid?: string } & DefaultSession["user"];
+    user: { id: string; role: Role; opdId?: string; sid?: string; period?: string } & DefaultSession["user"];
   }
 }
 
@@ -21,5 +22,6 @@ declare module "next-auth/jwt" {
     opdId?: string;
     /** Id sesi acak; keabsahannya dicek di tabel sessions (lib/security/session.ts). */
     sid?: string;
+    period?: string;
   }
 }

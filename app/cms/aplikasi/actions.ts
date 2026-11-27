@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, opdCode, periodName, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestAplikasi as suggest, type AplikasiSuggestion } from "@/lib/ai/aplikasi-suggest";
-import { can, currentActor } from "@/lib/access";
+import { assertPeriodWritable, can, currentActor } from "@/lib/access";
 import * as repo from "@/lib/aplikasi/cms-repo";
 import { resolveFlow } from "@/lib/aplikasi/data-flow";
 import { readUpload, validateRows, type AplikasiImportResult, type AplikasiImportRow } from "@/lib/aplikasi/import";
@@ -45,6 +45,7 @@ export async function saveAplikasi(input: AplikasiInput, options: { id?: string;
   }
   try {
     const actor = await assertOpd(parsed.data.opd);
+    assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getAplikasi(options.id);
@@ -214,6 +215,7 @@ export async function commitAplikasiImport(rows: AplikasiImportRow[], options: {
       code: r.code,
     }));
     if (!values.length) throw new Error("Tidak ada baris valid untuk diimpor.");
+    for (const value of values) assertPeriodWritable(actor, value.period);
     const result = await repo.importRows(values, actor, options.status, options.update);
     refresh();
     return { ok: true, data: result };

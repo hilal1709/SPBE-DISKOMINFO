@@ -1,5 +1,5 @@
 import { getDb } from "@/lib/db";
-import { can, reviewTarget, reviewTeam, stageOf, type Actor, type ReviewDomain } from "@/lib/permissions";
+import { assertPeriodWritable, can, reviewTarget, reviewTeam, stageOf, type Actor, type ReviewDomain } from "@/lib/permissions";
 import type { SubmissionStatus } from "@/lib/types";
 
 export type Decision = "submit" | "verify" | "validate" | "reject" | "withdraw";
@@ -16,11 +16,12 @@ export async function decide(input: {
   domain: ReviewDomain;
   /** "Probis", "Layanan", "Komponen", … untuk pesan galat. */
   noun: string;
-  record: { id: string; status: SubmissionStatus; opdId?: string | null };
+  record: { id: string; status: SubmissionStatus; period: string; opdId?: string | null };
   decision: Decision;
   note?: string | null;
 }): Promise<{ to: SubmissionStatus; note: string | null }> {
   const { actor, domain, noun, record, decision } = input;
+  assertPeriodWritable(actor, record.period);
   const from = record.status;
   let note = input.note?.trim() || null;
   let to: SubmissionStatus;

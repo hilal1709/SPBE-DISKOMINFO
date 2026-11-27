@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useMuatan } from "@/components/peta-rencana/muatan-context";
 import { statusConfig, statusKeys, type RencanaStatus as Status } from "@/lib/peta-rencana/muatan";
-import { yearsOf } from "@/lib/peta-rencana/query";
+import { yearsWithRecords } from "@/lib/peta-rencana/query";
 import { type PeriodOptions } from "@/lib/probis/reference";
 import { useOpd } from "@/components/opd/opd-context";
 import type { RencanaRecord } from "@/lib/types";
@@ -92,7 +92,7 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
       <FilterBar
         filters={[
           { label: "Periode", required: true, options: periods.periods, value: period, onChange: (v) => (setPeriod(v), setTahun([])) },
-          { label: "Tahun", multiple: true, options: yearsOf(period), values: tahun, onValuesChange: setTahun },
+          { label: "Tahun", multiple: true, options: yearsWithRecords(period, rows), values: tahun, onValuesChange: setTahun },
           { label: "Perangkat Daerah", wide: true, multiple: true, searchable: true, options: opd.all(period).map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd },
           { label: "Muatan", multiple: true, options: muatanBook.options, values: muatan, onValuesChange: setMuatan },
         ]}

@@ -1,7 +1,7 @@
 "use server";
 import { arg, editOptions, idSchema, isValid, noteSchema, periodName } from "@/lib/security/schemas";
 import { z } from "zod";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { assertPeriodWritable, can, currentActor, opdScope, type Actor } from "@/lib/access";
 import { chainCoverage, chainDetail, type ChainDetail, type ChainRow } from "@/lib/gap/chain";
 import { pack, type Packed } from "@/lib/pack";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
@@ -14,6 +14,12 @@ async function manager() {
   const actor = await currentActor();
   if (!can.manageRencana(actor)) throw new Error("Gap Analysis dikelola oleh Admin Operator Diskominfo.");
   return actor;
+}
+
+async function assertGapWritable(actor: Actor, id: string) {
+  const record = await repo.getGap(id);
+  if (!record) throw new Error("Temuan tidak ditemukan.");
+  assertPeriodWritable(actor, record.period);
 }
 
 const gapStatusArgs = z.object({ id: idSchema, status: z.enum(["terbuka", "diabaikan"], "Data tidak valid."), note: noteSchema.optional() });
@@ -50,6 +56,7 @@ export async function scanGapAction(period: string): Promise<ActionResult<{ crea
   try {
     arg(periodName, period);
     const actor = await manager();
+    assertPeriodWritable(actor, period);
     const result = await repo.scanGaps(period, actor);
     refresh();
     return { ok: true, data: result };
@@ -64,6 +71,8 @@ export async function saveGapAction(input: GapInput, options: { id?: string }): 
   if (!parsed.success) return { ok: false, error: "Periksa kembali isian yang ditandai.", fields: fieldErrors(parsed.error.issues) };
   try {
     const actor = await manager();
+    assertPeriodWritable(actor, parsed.data.period);
+    if (options.id) await assertGapWritable(actor, options.id);
     const id = await repo.saveGap(parsed.data, actor, options.id);
     refresh();
     return { ok: true, data: { id } };
@@ -77,6 +86,7 @@ export async function setGapStatusAction(id: string, status: "terbuka" | "diabai
   try {
     ({ id, status, note } = arg(gapStatusArgs, { id, status, note }));
     const actor = await manager();
+    await assertGapWritable(actor, id);
     const text = note?.trim() || null;
     if (status === "diabaikan" && !text) throw new Error("Tuliskan alasan temuan ini diabaikan.");
     await repo.setGapStatus(id, status, text, actor);
@@ -90,7 +100,8 @@ export async function setGapStatusAction(id: string, status: "terbuka" | "diabai
 export async function deleteGapAction(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
-    await manager();
+    const actor = await manager();
+    await assertGapWritable(actor, id);
     await repo.deleteGap(id);
     refresh();
     return { ok: true, data: undefined };
@@ -106,6 +117,8 @@ export async function proposeGapAction(id: string, input: RencanaInput): Promise
   if (!parsed.success) return { ok: false, error: "Periksa kembali isian kegiatan.", fields: fieldErrors(parsed.error.issues) };
   try {
     const actor = await manager();
+    await assertGapWritable(actor, id);
+    assertPeriodWritable(actor, parsed.data.period);
     const roadmapId = await repo.proposeToRoadmap(id, parsed.data, actor);
     refresh();
     return { ok: true, data: { roadmapId } };

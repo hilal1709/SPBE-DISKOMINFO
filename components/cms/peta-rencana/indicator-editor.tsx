@@ -25,8 +25,8 @@ type Draft = Omit<RencanaIndicator, "id" | "inisiatif"> & { id?: string; inisiat
 export function IndicatorEditor({ rows, periods, canManage }: { rows: RencanaIndicator[]; periods: PeriodOptions; canManage: boolean }) {
   const [period, setPeriod] = useState(periods.active);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const years = yearsOf(period);
   const visible = useMemo(() => rows.filter((r) => r.period === period), [rows, period]);
+  const years = [...new Set([...yearsOf(period), ...visible.flatMap((r) => Object.keys(r.targets))])].sort();
 
   const blank = (): Draft => ({ period, sasaran: "", inisiatif: "", indikator: "", targets: {} });
 
@@ -78,7 +78,7 @@ function IndicatorDialog({ draft, periods, onClose }: { draft: Draft; periods: s
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, start] = useTransition();
   const [confirm, setConfirm] = useState(false);
-  const years = yearsOf(values.period);
+  const years = [...new Set([...yearsOf(values.period), ...(values.period === draft.period ? Object.keys(draft.targets) : [])])].sort();
 
   const pickSasaran = (sasaran: string) => {
     const i = sasaranStrategis.indexOf(sasaran);

@@ -81,7 +81,9 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
   const [saving, startSaving] = useTransition();
   const [done, setDone] = useState(false);
   const sasaranIndex = sasaranStrategis.indexOf(values.sasaran);
-  const years = yearsOf(values.period);
+  const periodYears = yearsOf(values.period);
+  const originalYear = record?.period === values.period ? String(record.year) : "";
+  const years = originalYear && !periodYears.includes(originalYear) ? [originalYear, ...periodYears] : periodYears;
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
@@ -234,7 +236,7 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
                     </SelectTrigger>
                     <SelectContent>
                       {years.map((y) => (
-                        <SelectItem key={y} value={y}>{y}</SelectItem>
+                        <SelectItem key={y} value={y}>{y}{!periodYears.includes(y) ? " · periode asal" : ""}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

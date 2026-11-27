@@ -9,6 +9,7 @@ import { logAuthEvent } from "@/lib/security/audit";
 import { clear, clientIp, hit } from "@/lib/security/rate-limit";
 import { SESSION_MAX_AGE_SEC, createSession, revokeSession } from "@/lib/security/session";
 import type { Role } from "@/lib/types";
+import { samplePeriods } from "@/lib/probis/reference";
 
 type UserRow = {
   id: string;
@@ -44,6 +45,7 @@ const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString("hex"), BCRYPT_COST)
 const credentialsSchema = z.object({
   email: z.email().trim().toLowerCase().max(254),
   password: z.string().min(1).max(200),
+  period: z.string().trim().min(1).max(40),
 });
 
 class ServiceUnavailable extends CredentialsSignin {
@@ -101,11 +103,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Kata sandi", type: "password" },
+        period: { label: "Periode", type: "text" },
       },
       async authorize(credentials, request) {
         const parsed = credentialsSchema.safeParse(credentials);
         if (!parsed.success) return null;
-        const { email, password } = parsed.data;
+        const { email, password, period } = parsed.data;
 
         const ip = clientIp(request.headers);
         const emailKey = `login:email:${email}`;
@@ -128,8 +131,14 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
 
+        const pool = getDb();
+        if (pool) {
+          try {
+            if (!(await pool.query("select 1 from architecture_periods where name=$1", [period])).rowCount) return null;
+          } catch { throw new ServiceUnavailable(); }
+        } else if (isProduction || !samplePeriods.includes(period)) return null;
         await clear(emailIpKey);
-        if (user.id === demoAdmin.id) return { id: user.id, name: user.name, email: user.email, role: user.role };
+        if (user.id === demoAdmin.id) return { id: user.id, name: user.name, email: user.email, role: user.role, period };
         // Tanpa baris sesi tidak ada login (gagal-tertutup; jalankan migrasi 022 sebelum deploy).
         let sid: string;
         try {
@@ -145,7 +154,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           .catch(() => undefined);
         await logAuthEvent("login", { userId: user.id, email, ip });
 
-        return { id: user.id, name: user.name, email: user.email, role: user.role, opdId: user.opd_id, sid };
+        return { id: user.id, name: user.name, email: user.email, role: user.role, opdId: user.opd_id, sid, period };
       },
     }),
   ],
@@ -156,6 +165,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         token.role = user.role;
         token.opdId = user.opdId;
         token.sid = user.sid;
+        token.period = user.period;
       }
       return token;
     },
@@ -165,6 +175,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       session.user.opdId = token.opdId;
       // Id sesi bukan rahasia tersendiri: tanpa JWT bertanda tangan (cookie HttpOnly) ia tidak memberi akses apa pun.
       session.user.sid = token.sid;
+      session.user.period = token.period;
       return session;
     },
   },

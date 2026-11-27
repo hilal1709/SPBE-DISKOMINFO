@@ -5,12 +5,12 @@ import { arg, editOptions, idSchema, importRows, isValid, opdCode, periodName, u
 import { domainKeys, type DomainKey } from "@/lib/domains";
 import * as links from "@/lib/peta-rencana/links";
 import { z } from "zod";
-import { can, currentActor } from "@/lib/access";
+import { assertPeriodWritable, can, currentActor, type Actor } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import * as repo from "@/lib/peta-rencana/cms-repo";
 import { parseLinkLines, readUpload, validateRows, type RencanaImportResult, type RencanaImportRow } from "@/lib/peta-rencana/import";
 import { statusKeys, type RencanaStatus } from "@/lib/peta-rencana/muatan";
-import { indicatorInput, muatanInput, rencanaInput, type RencanaInput } from "@/lib/peta-rencana/schema";
+import { indicatorInput, makeRencanaInput, muatanInput, rencanaInput, type RencanaInput } from "@/lib/peta-rencana/schema";
 import { assertOpdBerlaku, opdBookSafe } from "@/lib/opd/repo";
 import { flagInactivePd, setPdBook } from "@/lib/probis/import";
 import * as periods from "@/lib/probis/periods";
@@ -24,18 +24,35 @@ async function manager() {
   return actor;
 }
 
+async function assertRencanaWritable(actor: Actor, id: string) {
+  const record = await repo.getRencana(id);
+  if (!record) throw new Error("Kegiatan tidak ditemukan.");
+  assertPeriodWritable(actor, record.period);
+  return record;
+}
+
+async function assertIndicatorWritable(actor: Actor, id: string) {
+  const record = (await repo.listIndicatorsCms()).find((r) => r.id === id);
+  if (!record) throw new Error("Indikator tidak ditemukan.");
+  assertPeriodWritable(actor, record.period);
+}
+
 const rencanaStatus = z.enum(statusKeys, "Data tidak valid.");
 
 const fieldErrors = (issues: { path: PropertyKey[]; message: string }[]) => Object.fromEntries(issues.map((issue) => [String(issue.path[0]), issue.message]));
 
 export async function saveRencana(input: RencanaInput, options: { id?: string }): Promise<ActionResult<{ id: string }>> {
   if (!isValid(editOptions, options)) return { ok: false, error: "Data tidak valid." };
-  const parsed = rencanaInput.safeParse(input);
-  if (!parsed.success) return { ok: false, error: "Periksa kembali isian yang ditandai.", fields: fieldErrors(parsed.error.issues) };
   try {
     const actor = await manager();
+    const current = options.id ? await repo.getRencana(options.id) : null;
+    if (options.id && !current) throw new Error("Kegiatan tidak ditemukan.");
+    if (current) assertPeriodWritable(actor, current.period);
+    const parsed = makeRencanaInput(current).safeParse(input);
+    if (!parsed.success) return { ok: false, error: "Periksa kembali isian yang ditandai.", fields: fieldErrors(parsed.error.issues) };
+    assertPeriodWritable(actor, parsed.data.period);
     if (!(await muatanBookSafe()).keys.includes(parsed.data.muatan)) return { ok: false, error: "Periksa kembali isian yang ditandai.", fields: { muatan: "Muatan tidak ditemukan" } };
-    const keep = options.id ? (await repo.getRencana(options.id))?.opdCode : null;
+    const keep = current?.opdCode ?? null;
     await assertOpdBerlaku(parsed.data.opd, parsed.data.period, keep);
     const id = options.id ? await repo.updateRencana(options.id, parsed.data, actor) : await repo.createRencana(parsed.data, actor);
     refresh();
@@ -72,7 +89,8 @@ export async function relatedRencana(domain: DomainKey, code: string, period: st
 export async function deleteRencana(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
-    await manager();
+    const actor = await manager();
+    await assertRencanaWritable(actor, id);
     await repo.deleteRencana(id);
     refresh();
     return { ok: true, data: undefined };
@@ -86,6 +104,14 @@ export async function deferRencana(id: string): Promise<ActionResult<{ newId: st
   try {
     arg(idSchema, id);
     const actor = await manager();
+    const current = await assertRencanaWritable(actor, id);
+    const nextYear = current.year + 1;
+    const endYear = Number(current.period.split(/[–-]/)[1]);
+    const next = nextYear <= endYear ? current.period : (await periods.periodOptions()).periods.find((p) => {
+      const [start, end] = p.split(/[–-]/).map(Number);
+      return nextYear >= start && nextYear <= end;
+    });
+    if (next) assertPeriodWritable(actor, next);
     const data = await repo.deferRencana(id, actor);
     refresh();
     return { ok: true, data };
@@ -99,7 +125,9 @@ export async function undoDeferRencana(id: string, newId: string, previous: Renc
     arg(idSchema, id);
     arg(idSchema, newId);
     arg(rencanaStatus, previous);
-    await manager();
+    const actor = await manager();
+    await assertRencanaWritable(actor, id);
+    await assertRencanaWritable(actor, newId);
     await repo.undoDefer(id, newId, previous);
     refresh();
     return { ok: true, data: undefined };
@@ -153,6 +181,7 @@ export async function commitRencanaImport(rows: RencanaImportRow[], options: { u
       code: r.code,
     }));
     if (!values.length) throw new Error("Tidak ada baris valid untuk diimpor.");
+    for (const value of values) assertPeriodWritable(actor, value.period);
     const result = await repo.importRows(values, actor, options.update);
     refresh();
     return { ok: true, data: result };
@@ -165,7 +194,9 @@ export async function saveIndicator(input: unknown): Promise<ActionResult<{ id: 
   const parsed = indicatorInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Periksa kembali isian indikator.", fields: fieldErrors(parsed.error.issues) };
   try {
-    await manager();
+    const actor = await manager();
+    assertPeriodWritable(actor, parsed.data.period);
+    if (parsed.data.id) await assertIndicatorWritable(actor, parsed.data.id);
     const id = await repo.saveIndicator(parsed.data);
     refresh();
     return { ok: true, data: { id } };
@@ -177,7 +208,8 @@ export async function saveIndicator(input: unknown): Promise<ActionResult<{ id: 
 export async function deleteIndicator(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
-    await manager();
+    const actor = await manager();
+    await assertIndicatorWritable(actor, id);
     await repo.deleteIndicator(id);
     refresh();
     return { ok: true, data: undefined };

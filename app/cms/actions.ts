@@ -6,7 +6,7 @@ import { arg, idSchema, importOptions, importRows, isValid, noteSchema, refCode,
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import { suggestProbis as suggest, type ProbisSuggestion } from "@/lib/ai/probis-suggest";
-import { can, currentActor } from "@/lib/access";
+import { assertPeriodIdWritable, assertPeriodWritable, can, currentActor } from "@/lib/access";
 import * as periods from "@/lib/probis/periods";
 import { readUpload, validateRows, type ImportResult, type ImportRow } from "@/lib/probis/import";
 import * as repo from "@/lib/probis/repo";
@@ -54,6 +54,7 @@ export async function saveProbis(input: ProbisInput, options: { id?: string; sub
   }
   try {
     const actor = await assertOpd(parsed.data.opd);
+    assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getProbis(options.id);
@@ -231,6 +232,7 @@ export async function commitImport(rows: ImportRow[], options: { status: "draft"
       code: r.code,
     }));
     if (!values.length) throw new Error("Tidak ada baris valid untuk diimpor.");
+    for (const value of values) assertPeriodWritable(actor, value.period);
     const result = await repo.importRows(values, actor, options.status, options.update);
     refresh();
     return { ok: true, data: result };
@@ -247,18 +249,16 @@ async function periodAdmin() {
   return actor;
 }
 
-/** `importFrom` = id periode sumber impor history (probis tervalidasi disalin sebagai draf). */
-export async function createPeriod(start: number, end: number, importFrom?: string | null): Promise<ActionResult<{ name: string; copied: number; review: number }>> {
+/** `importFrom` = id periode sumber data dan riwayat yang disalin. */
+export async function createPeriod(start: number, end: number, importFrom?: string | null): Promise<ActionResult<{ name: string; copied: number }>> {
   try {
     arg(yearSchema, start);
     arg(yearSchema, end);
     if (importFrom) arg(idSchema, importFrom);
-    const actor = await periodAdmin();
-    const created = await periods.createPeriod(start, end, importFrom ? { periodId: importFrom, actor } : undefined);
-    // Salinan masih memakai versi RAB periode sumber: petakan ke versi terbit terbaru seperti saat ganti versi.
-    const remap = created.remapTo ? await rabRepo.rab.remapPeriod(created.id, created.remapTo, actor) : null;
+    await periodAdmin();
+    const created = await periods.createPeriod(start, end, importFrom ? { periodId: importFrom } : undefined);
     refresh({ reference: true });
-    return { ok: true, data: { name: created.name, copied: created.copied, review: remap?.review ?? 0 } };
+    return { ok: true, data: { name: created.name, copied: created.copied } };
   } catch (error) {
     return fail(error);
   }
@@ -267,7 +267,8 @@ export async function createPeriod(start: number, end: number, importFrom?: stri
 export async function setActivePeriod(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
-    await periodAdmin();
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, id);
     await periods.setActivePeriod(id);
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -279,7 +280,8 @@ export async function setActivePeriod(id: string): Promise<ActionResult> {
 export async function deletePeriod(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
-    await periodAdmin();
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, id);
     await periods.deletePeriod(id);
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -297,7 +299,8 @@ export async function saveOpdPeriod(periodId: string, opdId: string, name: strin
   try {
     arg(idSchema, periodId);
     arg(idSchema, opdId);
-    await periodAdmin();
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, periodId);
     await opdRepo.saveOpdPeriod(periodId, opdId, arg(opdNameSchema, name), arg(z.boolean(), active));
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -309,7 +312,8 @@ export async function saveOpdPeriod(periodId: string, opdId: string, name: strin
 export async function createOpd(periodId: string, code: string, name: string): Promise<ActionResult> {
   try {
     arg(idSchema, periodId);
-    await periodAdmin();
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, periodId);
     await opdRepo.createOpd(periodId, arg(opdCodeSchema, code), arg(opdNameSchema, name));
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -323,6 +327,7 @@ export async function clearSamples(): Promise<ActionResult<{ removed: number }>>
   try {
     const actor = await currentActor();
     if (!can.managePeriods(actor)) throw new Error("Hanya tim Diskominfo yang dapat menghapus data contoh.");
+    if (actor.role !== "superadmin") throw new Error("Hanya superadmin yang dapat menghapus data contoh lintas periode.");
     // Infrastruktur, aplikasi, data & layanan contoh dihapus dulu: tautannya ke probis contoh ikut terlepas.
     const removed = (await gapRepo.clearSamples()) + (await rencanaRepo.clearSamples()) + (await keamananRepo.clearSamples()) + (await infraRepo.clearSamples()) + (await aplikasiRepo.clearSamples()) + (await dataRepo.clearSamples()) + (await layananRepo.clearSamples()) + (await repo.clearSamples());
     refresh();
@@ -390,5 +395,8 @@ export async function deleteRefVersion(kind: RefKind, id: string) {
 
 /** Pakai versi referensi lain untuk satu periode; RAB tiap probis / RAL tiap layanan dipetakan ulang otomatis. */
 export async function setPeriodRefVersion(kind: RefKind, periodId: string, versionId: string) {
-  return run(kind, (ref, actor) => ref.remapPeriod(arg(idSchema, periodId), arg(idSchema, versionId), actor));
+  return run(kind, async (ref, actor) => {
+    await assertPeriodIdWritable(actor, arg(idSchema, periodId));
+    return ref.remapPeriod(periodId, arg(idSchema, versionId), actor);
+  });
 }

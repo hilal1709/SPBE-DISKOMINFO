@@ -46,20 +46,33 @@ export const sessionActor = cache(async (): Promise<Actor | null> => {
 /** Sesi aktif, atau superadmin demo bila login belum diwajibkan (hanya di dev). Sekali per request. */
 export const currentActor = cache(async (): Promise<Actor> => {
   const session = await auth();
+  const pool = getDb();
+  const active = pool ? (await pool.query<{ name: string }>("select name from architecture_periods where is_active order by start_year desc limit 1")).rows[0]?.name : undefined;
   if (session?.user) {
     const actor = await sessionActor();
     // Sesi dicabut (sandi diganti/di-reset, akun nonaktif) → masuk ulang. Sandi sementara → semua halaman & server action
     // CMS terkunci sampai sandi diganti. redirect() juga berlaku dari server action (fail() meneruskannya).
     if (!actor) redirect("/login?pesan=sesi");
     if (actor.mustChangePassword) redirect("/akun/sandi");
-    return actor;
+    if (pool && !active && actor.role !== "superadmin") throw new Error("Periode aktif belum ditetapkan.");
+    return { ...actor, activePeriod: active };
   }
   if (authRequired) throw new Error("Sesi berakhir. Silakan masuk kembali.");
   const access = (await roleAccess("superadmin"))!;
-  return { id: null, name: "Admin Diskominfo", role: "superadmin", roleName: "Superadmin (demo)", opdId: null, demo: true, perms: access.perms };
+  return { id: null, name: "Admin Diskominfo", role: "superadmin", roleName: "Superadmin (demo)", opdId: null, demo: true, perms: access.perms, activePeriod: active };
 });
 
-export { can, reviewTeam, stageOf, stageStatus, reviewTarget, type Actor, type Permission, type ReviewDomain, type ReviewStage } from "@/lib/permissions";
+export { can, assertPeriodWritable, reviewTeam, stageOf, stageStatus, reviewTarget, type Actor, type Permission, type ReviewDomain, type ReviewStage } from "@/lib/permissions";
 
 /** Cakupan OPD untuk query daftar: `null` = semua OPD, selain itu OPD pengguna (tanpa OPD → tidak ada baris). */
 export const opdScope = (actor: Actor): string | null => (can.readAll(actor) ? null : (actor.opdId ?? NIL_UUID));
+
+export async function assertPeriodIdWritable(actor: Actor, id: string) {
+  if (actor.role === "superadmin") return;
+  const pool = getDb();
+  if (!pool) throw new Error("Database belum dikonfigurasi.");
+  const { rows } = await pool.query<{ name: string }>("select name from architecture_periods where id = $1", [id]);
+  if (!rows[0]) throw new Error("Periode tidak ditemukan.");
+  const { assertPeriodWritable } = await import("@/lib/permissions");
+  assertPeriodWritable(actor, rows[0].name);
+}

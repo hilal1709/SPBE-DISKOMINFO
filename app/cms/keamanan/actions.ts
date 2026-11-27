@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestKeamanan as suggest, type KeamananSuggestion } from "@/lib/ai/keamanan-suggest";
-import { can, currentActor } from "@/lib/access";
+import { assertPeriodWritable, can, currentActor } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import * as repo from "@/lib/keamanan/cms-repo";
@@ -33,6 +33,7 @@ export async function saveKeamanan(input: KeamananInput, options: { id?: string;
   }
   try {
     const actor = await assertOpd(parsed.data.opd);
+    assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getKeamanan(options.id);
@@ -147,6 +148,7 @@ export async function commitKeamananImport(rows: KeamananImportRow[], options: {
       code: r.code,
     }));
     if (!values.length) throw new Error("Tidak ada baris valid untuk diimpor.");
+    for (const value of values) assertPeriodWritable(actor, value.period);
     const result = await repo.importRows(values, actor, options.status, options.update);
     refresh();
     return { ok: true, data: result };

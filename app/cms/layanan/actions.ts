@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, opdCode, periodName, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestLayanan as suggest, type LayananSuggestion } from "@/lib/ai/layanan-suggest";
-import { can, currentActor } from "@/lib/access";
+import { assertPeriodWritable, can, currentActor } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import * as repo from "@/lib/layanan/cms-repo";
@@ -42,6 +42,7 @@ export async function saveLayanan(input: LayananInput, options: { id?: string; s
   }
   try {
     const actor = await assertOpd(parsed.data.opd);
+    assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getLayanan(options.id);
@@ -197,6 +198,7 @@ export async function commitLayananImport(rows: LayananImportRow[], options: { s
       code: r.code,
     }));
     if (!values.length) throw new Error("Tidak ada baris valid untuk diimpor.");
+    for (const value of values) assertPeriodWritable(actor, value.period);
     const result = await repo.importRows(values, actor, options.status, options.update);
     refresh();
     return { ok: true, data: result };

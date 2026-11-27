@@ -73,7 +73,15 @@ export type Actor = {
   id: string | null; name: string; role: Role; roleName: string; opdId: string | null; demo: boolean; perms: Permission[];
   /** Masih memakai sandi sementara dari admin. */
   mustChangePassword?: boolean;
+  /** Periode aktif global, dimuat ulang pada setiap permintaan CMS. */
+  activePeriod?: string;
 };
+
+export const canWritePeriod = (actor: Actor, period: string) => actor.role === "superadmin" || (!!actor.activePeriod && actor.activePeriod === period);
+
+export function assertPeriodWritable(actor: Actor, period: string) {
+  if (!canWritePeriod(actor, period)) throw new Error("Hanya superadmin yang dapat mengubah periode nonaktif.");
+}
 
 /** Nama tim pemeriksa per domain dan tahap (untuk teks antrean & beranda). */
 const verifierTeam: Partial<Record<ReviewDomain, string>> = {
@@ -94,8 +102,8 @@ export const can = {
   /** Boleh membaca rincian (riwayat review, dsb.) baris milik OPD ini? */
   read: (a: Actor, opdId: string | null | undefined) => has(a, "readAll") || (!!a.opdId && a.opdId === opdId),
   create: (a: Actor) => has(a, "create"),
-  edit: (a: Actor, r: Pick<ProbisRecord, "status"> & { opdId?: string | null }) =>
-    has(a, "editAny") || (editable.has(r.status) && has(a, "edit") && (has(a, "readAll") || (!!a.opdId && a.opdId === r.opdId))),
+  edit: (a: Actor, r: Pick<ProbisRecord, "status"> & { opdId?: string | null; period?: string }) =>
+    (!r.period || canWritePeriod(a, r.period)) && (has(a, "editAny") || (editable.has(r.status) && has(a, "edit") && (has(a, "readAll") || (!!a.opdId && a.opdId === r.opdId)))),
   /** Ajukan hanya dari Draf/Dikembalikan, termasuk untuk Superadmin (B9/B16): record tayang ditarik lewat `withdraw`. */
   submit: (a: Actor, r: Pick<ProbisRecord, "status"> & { opdId?: string | null }) => editable.has(r.status) && can.edit(a, r),
   /** Tarik record tayang dari portal (kembali ke Draf, alasan wajib): tim validasi atau Superadmin. */

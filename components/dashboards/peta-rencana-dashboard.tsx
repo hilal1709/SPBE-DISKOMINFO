@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useMuatan } from "@/components/peta-rencana/muatan-context";
 import { statusConfig, statusKeys, statusOptions, type Muatan } from "@/lib/peta-rencana/muatan";
-import { activeFilterCount, emptyFilter, filterFromParams, filterRencana, filterToParams, sanitizeFilter, withRencanaStatus, yearsOf, type RencanaFilter } from "@/lib/peta-rencana/query";
+import { activeFilterCount, emptyFilter, filterFromParams, filterRencana, filterToParams, sanitizeFilter, withRencanaStatus, yearsWithRecords, type RencanaFilter } from "@/lib/peta-rencana/query";
 import { sasaranStrategis, type PeriodOptions } from "@/lib/probis/reference";
 import type { Rencana, RencanaIndicator } from "@/lib/types";
 import { useOpd } from "@/components/opd/opd-context";
@@ -60,6 +60,7 @@ export function PetaRencanaDashboard({
       sasaran: new Set(sasaranList),
       muatan: new Set(muatanBook.keys),
       status: new Set(statusKeys),
+      rows: all,
     }),
   );
   const [selected, setSelected] = useState<Rencana | null>(null);
@@ -97,7 +98,7 @@ export function PetaRencanaDashboard({
   const withoutMuatan = useMemo(() => filterRencana(all, filter, { except: "muatan" }), [all, filter]);
   const withoutSasaran = useMemo(() => filterRencana(all, filter, { except: "sasaran" }), [all, filter]);
   const withoutStatus = useMemo(() => filterRencana(all, filter, { except: "status" }), [all, filter]);
-  const years = yearsOf(filter.period);
+  const years = yearsWithRecords(filter.period, all);
   const indicators = useMemo(() => source.indicators.filter((i) => i.period === filter.period), [source, filter.period]);
 
   const count = (status: Rencana["status"]) => rows.filter((r) => r.status === status).length;

@@ -5,7 +5,7 @@ import { sourceKeys, statusKeys } from "./muatan";
 const optional = (max: number) => z.string().trim().max(max).optional().transform((v) => v || null);
 
 /** Isian kegiatan Peta Rencana (kolom tabel Peta Rencana SPBE Gresik + kolom evaluasi & realisasi dari notulen). */
-export const rencanaInput = z
+export const makeRencanaInput = (existing?: { period: string; year: number } | null) => z
   .object({
     opd: z.string().trim().min(1, "Pilih perangkat daerah pelaksana").max(40),
     /** Keberadaan periode dicek di server (daftar periode dikelola di CMS). */
@@ -30,9 +30,11 @@ export const rencanaInput = z
   })
   .superRefine((v, ctx) => {
     const [start, end] = v.period.split(/[–-]/).map(Number);
-    if (start && end && (v.year < start || v.year > end)) ctx.addIssue({ code: "custom", path: ["year"], message: `Tahun harus di dalam periode ${v.period}` });
+    if (start && end && (v.year < start || v.year > end) && !(existing?.period === v.period && existing.year === v.year)) ctx.addIssue({ code: "custom", path: ["year"], message: `Tahun harus di dalam periode ${v.period}` });
     if (v.status === "terlaksana" && !v.realisasi) ctx.addIssue({ code: "custom", path: ["realisasi"], message: "Isi realisasi untuk kegiatan yang terlaksana" });
   });
+
+export const rencanaInput = makeRencanaInput();
 
 export type RencanaInput = z.input<typeof rencanaInput>;
 export type RencanaValues = z.output<typeof rencanaInput>;

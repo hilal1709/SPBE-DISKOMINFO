@@ -70,10 +70,10 @@ export function PeriodManager({
     start_(async () => {
       const result = await createPeriod(Number(start), Number(end), importFrom || null);
       if (!result.ok) return void toast.error(result.error);
-      const { copied, review } = result.data;
+      const { copied } = result.data;
       toast.success(`Periode ${result.data.name} ditambahkan`, {
         description: copied
-          ? `${formatNumber(copied)} proses bisnis disalin sebagai draf${review ? `, ${formatNumber(review)} perlu pemetaan RAB` : ""}.`
+          ? `${formatNumber(copied)} data disalin beserta status dan riwayatnya.`
           : "Jadikan aktif bila sudah mulai dipakai.",
       });
       setFresh(result.data.name);
@@ -161,7 +161,7 @@ export function PeriodManager({
                   <Button
                     variant={confirm === p.id ? "destructive" : "ghost"}
                     size="sm"
-                    disabled={pending || p.count > 0 || p.services > 0 || p.datasets > 0 || p.applications > 0 || p.infrastructures > 0}
+                    disabled={pending || p.count > 0 || p.services > 0 || p.datasets > 0 || p.applications > 0 || p.infrastructures > 0 || p.security > 0 || p.roadmap > 0 || p.indicators > 0 || p.gaps > 0}
                     onClick={() => (confirm === p.id ? remove(p) : setConfirm(p.id))}
                     onBlur={() => setConfirm(null)}
                   >
@@ -191,6 +191,7 @@ export function PeriodManager({
                 value={start}
                 onChange={(e) => {
                   setStart(e.target.value);
+                  if (source && source.end >= Number(e.target.value)) setImportFrom("");
                   if (e.target.value.length === 4) setEnd(String(Number(e.target.value) + 4));
                 }}
               />
@@ -204,22 +205,22 @@ export function PeriodManager({
             {Number.isFinite(span) && span > 0 ? `Periode ${start}–${end} · ${span} tahun` : "Isi tahun mulai dan selesai"}
           </FieldDescription>
           <Field>
-            <FieldLabel htmlFor="import-from">Impor history proses bisnis</FieldLabel>
+            <FieldLabel htmlFor="import-from">Data awal periode</FieldLabel>
             <Select value={importFrom || "none"} onValueChange={(v) => setImportFrom(v === "none" ? "" : v)}>
               <SelectTrigger id="import-from" className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">Tidak, mulai kosong</SelectItem>
-                {periods.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>Dari {p.name}</SelectItem>
+                <SelectItem value="none">Buat dari awal</SelectItem>
+                {periods.filter((p) => p.end < Number(start)).map((p) => (
+                  <SelectItem key={p.id} value={p.id}>Salin dari {p.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <FieldDescription>
               {source
-                ? `${formatNumber(source.approved)} proses bisnis tervalidasi beserta diagramnya disalin sebagai draf. Domain lain mulai kosong.`
-                : "Semua domain mulai kosong."}
+                ? "Data dan riwayat yang masih terhubung disalin beserta status dan realisasinya. Tahun kegiatan tetap mengikuti periode asal."
+                : "Semua domain mulai kosong; aktifkan Perangkat Daerah yang berlaku di Pengaturan."}
             </FieldDescription>
           </Field>
           <Button loading={pending} onClick={add}>

@@ -116,18 +116,15 @@ export function createOpd(periodId: string, code: string, name: string) {
   });
 }
 
-/** Periode baru mewarisi nama dan keberlakuan OPD dari periode sebelumnya (atau dari tabel opd bila belum ada). */
-export async function inheritOpd(client: PoolClient, periodId: string) {
+/** Periode kosong memulai semua OPD sebagai tidak berlaku; salinan memakai keadaan periode sumber. */
+export async function inheritOpd(client: PoolClient, periodId: string, sourceId: string | null) {
   await client.query(
     `insert into opd_periods (opd_id, period_id, name, active)
-     select o.id, $1, coalesce(prev.name, o.name), coalesce(prev.active, o.active, true)
+     select o.id, $1, coalesce(prev.name, o.name), coalesce(prev.active, false)
      from opd o
-     left join opd_periods prev on prev.opd_id = o.id and prev.period_id = (
-       select ap.id from architecture_periods ap
-       where ap.id <> $1 and ap.start_year < (select start_year from architecture_periods where id = $1)
-       order by ap.start_year desc limit 1)
+     left join opd_periods prev on prev.opd_id = o.id and prev.period_id = $2
      on conflict do nothing`,
-    [periodId],
+    [periodId, sourceId],
   );
 }
 
