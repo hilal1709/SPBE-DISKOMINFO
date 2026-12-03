@@ -1,11 +1,13 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { currentActor, assertPeriodIdReadable } from "@/lib/access";
+import { currentActor } from "@/lib/access";
+import { assertPeriodWritable, can } from "@/lib/access";
+import { listPeriods } from "@/lib/probis/periods";
 import * as repo from "@/lib/probis/repo";
-import * as layananRepo from "@/lib/layanan/cms-repo";
-import * as dataRepo from "@/lib/data/cms-repo";
-import * as aplikasiRepo from "@/lib/aplikasi/cms-repo";
-import * as infraRepo from "@/lib/infrastruktur/cms-repo";
-import * as keamananRepo from "@/lib/keamanan/cms-repo";
+import * as layananRepo from "@/lib/layanan/relationship-repo";
+import * as dataRepo from "@/lib/data/relationship-repo";
+import * as aplikasiRepo from "@/lib/aplikasi/relationship-repo";
+import * as infraRepo from "@/lib/infrastruktur/relationship-repo";
+import * as keamananRepo from "@/lib/keamanan/relationship-repo";
 
 type Domain = "probis" | "layanan" | "data" | "aplikasi" | "infrastruktur" | "keamanan";
 
@@ -21,10 +23,14 @@ export async function GET(request: NextRequest) {
     if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    if (!can.readAll(actor) && !actor.opdId) return NextResponse.json({ error: "Akun belum memiliki cakupan OPD." }, { status: 403 });
+    if (!can.edit(actor, { status: "draft", opdId: actor.opdId, period: actor.activePeriod })) {
+      return NextResponse.json({ error: "Anda tidak dapat mengelola hubungan domain." }, { status: 403 });
+    }
 
     // Parse query params
     const domain = request.nextUrl.searchParams.get("domain") as Domain | null;
-    const periodId = request.nextUrl.searchParams.get("periodId") as string | null;
+    const periodId = request.nextUrl.searchParams.get("periodId");
     const excludeIdsParam = request.nextUrl.searchParams.get("excludeIds") as string | null;
 
     // Validate inputs
@@ -32,63 +38,47 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid domain" }, { status: 400 });
     }
 
-    if (!periodId) {
+    if (!periodId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(periodId)) {
       return NextResponse.json({ error: "Missing periodId" }, { status: 400 });
     }
+    const period = (await listPeriods()).find((p) => p.id === periodId);
+    if (!period) return NextResponse.json({ error: "Periode tidak ditemukan." }, { status: 404 });
+    assertPeriodWritable(actor, period.name);
 
     // Parse exclude IDs
     const excludeIds = excludeIdsParam ? excludeIdsParam.split(",").filter(Boolean) : [];
 
-    // Verify actor can access this period
-    assertPeriodIdReadable(actor, periodId);
-
     let items: Array<{ id: string; code: string; name: string; status: string; opd?: string }> = [];
 
-    // Fetch items per domain with status filter
-    // For now, returning empty arrays - will be populated with actual repo calls
+    // Fetch items per domain
     switch (domain) {
       case "probis": {
-        // TODO: Get approved probis from repo
-        // const allProbis = await repo.getProbisRecords(actor);
-        // items = allProbis
-        //   .filter(p => p.status === 'approved')
-        //   .map(p => ({
-        //     id: p.id,
-        //     code: p.code,
-        //     name: p.name,
-        //     status: p.status,
-        //     opd: p.opdName
-        //   }));
+        items = await repo.getApprovedProbisForLinking(actor, periodId);
         break;
       }
 
       case "layanan": {
-        // TODO: Get approved layanan from repo
-        // items = await layananRepo.getApprovedLayanan(actor, periodId);
+        items = await layananRepo.getApprovedLayananForLinking(actor, periodId);
         break;
       }
 
       case "data": {
-        // TODO: Get approved data from repo
-        // items = await dataRepo.getApprovedDatasets(actor, periodId);
+        items = await dataRepo.getApprovedDataForLinking(actor, periodId);
         break;
       }
 
       case "aplikasi": {
-        // TODO: Get approved aplikasi from repo
-        // items = await aplikasiRepo.getApprovedAplikasi(actor, periodId);
+        items = await aplikasiRepo.getApprovedAplikasiForLinking(actor, periodId);
         break;
       }
 
       case "infrastruktur": {
-        // TODO: Get approved infrastruktur from repo
-        // items = await infraRepo.getApprovedInfrastruktur(actor, periodId);
+        items = await infraRepo.getApprovedInfrastrukturForLinking(actor, periodId);
         break;
       }
 
       case "keamanan": {
-        // TODO: Get approved keamanan from repo
-        // items = await keamananRepo.getApprovedKeamanan(actor, periodId);
+        items = await keamananRepo.getApprovedKeamananForLinking(actor, periodId);
         break;
       }
     }

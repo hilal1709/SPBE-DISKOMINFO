@@ -17,6 +17,8 @@ import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/components/icon";
 import { toast } from "sonner";
 import type { SubmissionStatus } from "@/lib/types";
+import { fetchLinkableItems } from "@/app/cms/actions";
+import { Search01Icon, InboxIcon, Loading03Icon } from "@hugeicons/core-free-icons";
 
 export type RelationshipItem = {
   id: string;
@@ -37,8 +39,8 @@ export type RelationshipManagerProps = {
   currentItemIds: string[];
   /** Domain type untuk fetch available items */
   domain: string;
-  /** Base path untuk back-reference */
-  basePath: string;
+  /** Periode arsitektur record pemilik */
+  periodId: string;
   /** Callback untuk save */
   onSave: (relationshipKey: string, itemIds: string[]) => Promise<void>;
   /** Is saving? */
@@ -74,7 +76,7 @@ export function RelationshipManager({
   relationshipTitle,
   currentItemIds,
   domain,
-  basePath,
+  periodId,
   onSave,
   isLoading = false,
   validation,
@@ -92,13 +94,12 @@ export function RelationshipManager({
     const fetchAvailableItems = async () => {
       setIsLoadingItems(true);
       try {
-        // TODO: Implement server action untuk fetch available items
-        // Format: app/cms/actions.ts → fetchLinkableItems(domain: string)
-        const response = await fetch(`/api/cms/linkable-items?domain=${domain}`);
-        if (!response.ok) throw new Error("Failed to fetch items");
-
-        const data = await response.json();
-        setAvailableItems(data);
+        const result = await fetchLinkableItems({
+          domain: domain as "probis" | "layanan" | "data" | "aplikasi" | "infrastruktur" | "keamanan",
+          periodId,
+        });
+        if (!result.ok) throw new Error(result.error);
+        setAvailableItems(result.data.map((item) => ({ ...item, opd: item.opd })));
       } catch (err) {
         toast.error("Gagal memuat item yang dapat ditautkan");
         console.error(err);
@@ -108,7 +109,7 @@ export function RelationshipManager({
     };
 
     fetchAvailableItems();
-  }, [open, domain]);
+  }, [open, domain, periodId]);
 
   const handleToggleItem = useCallback((itemId: string) => {
     setSelectedIds((prev) => {
@@ -169,7 +170,6 @@ export function RelationshipManager({
   );
 
   const selectedCount = selectedIds.size;
-  const isSelectAllIndeterminate = selectedCount > 0 && selectedCount < filteredItems.length;
   const isSelectAllChecked = selectedCount === filteredItems.length && filteredItems.length > 0;
 
   return (
@@ -185,7 +185,7 @@ export function RelationshipManager({
         {/* Search input */}
         <div className="border-b bg-background px-6 py-3">
           <div className="relative">
-            <Icon icon="search" className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Icon icon={Search01Icon} className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Cari kode atau nama..."
               className="pl-8"
@@ -204,7 +204,7 @@ export function RelationshipManager({
           ) : filteredItems.length === 0 ? (
             <div className="flex items-center justify-center py-8">
               <div className="text-center">
-                <Icon icon="inbox" className="mx-auto h-8 w-8 text-muted-foreground/50 mb-2" />
+                <Icon icon={InboxIcon} className="mx-auto h-8 w-8 text-muted-foreground/50 mb-2" />
                 <div className="text-sm text-muted-foreground">
                   {searchQuery ? "Tidak ada item yang cocok" : "Tidak ada item tersedia"}
                 </div>
@@ -216,7 +216,6 @@ export function RelationshipManager({
               <div className="flex items-center gap-2 pb-2 border-b mb-2">
                 <Checkbox
                   checked={isSelectAllChecked}
-                  indeterminate={isSelectAllIndeterminate}
                   onCheckedChange={() => handleSelectAll(filteredItems)}
                   id="select-all"
                 />
@@ -260,7 +259,7 @@ export function RelationshipManager({
             disabled={isSaving || isLoading || isLoadingItems}
             className="gap-2"
           >
-            {isSaving && <Icon icon="loader" className="h-4 w-4 animate-spin" />}
+            {isSaving && <Icon icon={Loading03Icon} className="h-4 w-4 animate-spin" />}
             Simpan ({selectedCount})
           </Button>
         </DialogFooter>

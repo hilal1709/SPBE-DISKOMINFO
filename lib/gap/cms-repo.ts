@@ -73,8 +73,10 @@ const toRecord = (r: Row): GapRecord => ({
 
 const order = "order by case g.priority when 'tinggi' then 0 when 'sedang' then 1 else 2 end, g.domain, g.subject_name";
 
-async function loadListGaps() {
-  const { rows } = await db().query<Row>(`${SELECT} ${order}`);
+async function loadListGaps(period?: string, opdId?: string | null) {
+  const where = period ? "where g.period_id = (select id from architecture_periods where name = $1) and ($2::uuid is null or g.opd_id = $2)" : "";
+  const values = period ? [period, opdId ?? null] : [];
+  const { rows } = await db().query<Row>(`${SELECT} ${where} ${order}`, values);
   return rows.map(toRecord);
 }
 
@@ -198,6 +200,34 @@ export async function setGapStatus(id: string, status: "terbuka" | "diabaikan", 
   if (!rowCount) throw new Error("Temuan yang sudah diusulkan ke Peta Rencana tidak bisa diubah statusnya di sini.");
 }
 
+/** Tolak usulan dengan menyimpan alasan dan tautan roadmap sebagai jejak keputusan. */
+export function rejectGapProposal(id: string, note: string, actor: Actor) {
+  return tx(async (client) => {
+    const { rows } = await client.query(
+      `select g.status, g.roadmap_item_id, r.code as roadmap_code, r.name as roadmap_name, r.opd_id, r.period_id
+       from gap_analyses g left join roadmap_items r on r.id=g.roadmap_item_id where g.id=$1 for update of g`,
+      [id],
+    );
+    if (rows[0]?.status !== "diusulkan") throw new Error("Temuan ini bukan usulan Peta Rencana yang masih menunggu keputusan.");
+    if (rows[0].roadmap_item_id) {
+      await client.query(
+        `update roadmap_items set status='batal', evaluation_note=concat_ws(E'\\n', nullif(evaluation_note, ''), $2), updated_by=$3, updated_at=now()
+         where id=$1 and status in ('direncanakan', 'berjalan', 'ditunda')`,
+        [rows[0].roadmap_item_id, `Usulan ditolak: ${note}`, actor.id],
+      );
+      await client.query(
+        `insert into validation_history (actor_id, actor_name, from_status, to_status, note, domain, record_code, record_name, record_opd_id, event)
+         values ($1,$2,'approved','approved',$3,'peta-rencana',$4,$5,$6,'proposal_rejected')`,
+        [actor.id, actor.name, `[rencana_id:${rows[0].roadmap_item_id}][rencana_period:${rows[0].period_id}] ${JSON.stringify({ alasan: note, status: "batal" })}`, rows[0].roadmap_code, rows[0].roadmap_name, rows[0].opd_id],
+      );
+    }
+    await client.query(
+      "update gap_analyses set status='diabaikan', note=$2, updated_by=$3, updated_at=now() where id=$1",
+      [id, `Usulan ditolak: ${note}`, actor.id],
+    );
+  });
+}
+
 export async function deleteGap(id: string) {
   const { rowCount } = await db().query("delete from gap_analyses where id = $1 and rule is null", [id]);
   if (!rowCount) throw new Error("Hanya temuan manual yang bisa dihapus; temuan otomatis cukup diabaikan.");
@@ -214,6 +244,74 @@ export function proposeToRoadmap(id: string, v: RencanaValues, actor: Actor) {
     const roadmapId = await insertRencana(client, { ...v, tautan, source: "gap", sourceRef: rows[0].code }, actor);
     await client.query("update gap_analyses set status = 'diusulkan', roadmap_item_id = $2, updated_by = $3, updated_at = now() where id = $1", [id, roadmapId, actor.id]);
     return roadmapId;
+  });
+}
+
+/** Import gap terbuka secara atomik. Item yang tidak lagi memenuhi syarat atau sudah punya sumber roadmap dilewati. */
+export function importGapsToRoadmap(period: string, ids: string[] | null, actor: Actor) {
+  return tx(async (client) => {
+    const pid = await periodId(client, period);
+    const { rows } = await client.query(
+      `select g.id, g.code, g.domain, g.rule, g.subject_code, g.sasaran, g.rekomendasi, g.target, g.priority,
+              ap.start_year, o.code as opd_code, op.active as opd_period_active
+       from gap_analyses g
+       join architecture_periods ap on ap.id = g.period_id
+       join opd o on o.id = g.opd_id
+       left join opd_periods op on op.opd_id = o.id and op.period_id = g.period_id
+       where g.period_id = $1 and g.status = 'terbuka' and g.roadmap_item_id is null and not g.is_sample
+         and g.sasaran is not null and btrim(g.sasaran) <> ''
+         and char_length(g.rekomendasi) <= 250 and char_length(g.target) <= 500
+         and coalesce(op.active, o.active, true)
+         and ($2::uuid[] is null or g.id = any($2::uuid[]))
+       order by g.code for update of g`,
+      [pid, ids],
+    );
+    let imported = 0;
+    let duplicates = 0;
+    for (const row of rows) {
+      const prior = await client.query(
+        "select 1 from roadmap_items where period_id = $1 and source = 'gap' and source_ref = $2 limit 1",
+        [pid, row.code],
+      );
+      if (prior.rowCount) {
+        duplicates++;
+        await client.query(
+          "update gap_analyses set status='diusulkan', roadmap_item_id=(select id from roadmap_items where period_id=$2 and source='gap' and source_ref=$3 order by created_at limit 1), updated_by=$4, updated_at=now() where id=$1",
+          [row.id, pid, row.code, actor.id],
+        );
+        continue;
+      }
+      const muatan = row.domain as DefaultMuatan;
+      if (!muatanConfig[muatan]) continue;
+      const subjectDomain = row.rule ? ruleConfig[row.rule as GapRule]?.subjectDomain : undefined;
+      const values: RencanaValues = {
+        opd: row.opd_code as string,
+        period,
+        year: Number(row.start_year),
+        sasaran: row.sasaran as string,
+        inisiatif: null,
+        muatan,
+        program: null,
+        name: row.rekomendasi as string,
+        target: row.target as string,
+        jumlah: 1,
+        satuan: "Kegiatan",
+        status: "direncanakan",
+        realisasi: null,
+        evaluasi: `Usulan otomatis dari Gap Analysis ${row.code}. Prioritas saat diusulkan: ${String(row.priority)}. ${row.target}`,
+        source: "gap",
+        sourceRef: row.code as string,
+        tautan: subjectDomain && row.subject_code ? [{ domain: subjectDomain, code: row.subject_code as string }] : [],
+      };
+      const roadmapId = await insertRencana(client, values, actor);
+      await client.query(
+        "update gap_analyses set status='diusulkan', roadmap_item_id=$2, updated_by=$3, updated_at=now() where id=$1",
+        [row.id, roadmapId, actor.id],
+      );
+      imported++;
+    }
+    const eligible = rows.length;
+    return { imported, duplicates, skipped: Math.max(0, (ids?.length ?? eligible) - imported - duplicates), eligible };
   });
 }
 

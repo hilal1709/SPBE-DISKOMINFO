@@ -9,6 +9,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    "**/.worktrees/**",
+    "**/.next/**",
     // Build & hasil uji keamanan lokal (scripts/strix).
     ".next-strix/**",
     "strix_runs/**",

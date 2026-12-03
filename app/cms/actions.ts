@@ -11,15 +11,21 @@ import * as periods from "@/lib/probis/periods";
 import { readUpload, validateRows, type ImportResult, type ImportRow } from "@/lib/probis/import";
 import * as repo from "@/lib/probis/repo";
 import * as aplikasiRepo from "@/lib/aplikasi/cms-repo";
+import * as aplikasiRelRepo from "@/lib/aplikasi/relationship-repo";
 import * as raaRepo from "@/lib/aplikasi/raa";
 import * as infraRepo from "@/lib/infrastruktur/cms-repo";
+import * as infraRelRepo from "@/lib/infrastruktur/relationship-repo";
 import * as keamananRepo from "@/lib/keamanan/cms-repo";
+import * as keamananRelRepo from "@/lib/keamanan/relationship-repo";
+import * as relationshipMutations from "@/lib/integrasi/relationship-mutations";
 import * as gapRepo from "@/lib/gap/cms-repo";
 import * as rencanaRepo from "@/lib/peta-rencana/cms-repo";
 import * as raiRepo from "@/lib/infrastruktur/rai";
 import * as dataRepo from "@/lib/data/cms-repo";
+import * as dataRelRepo from "@/lib/data/relationship-repo";
 import * as radRepo from "@/lib/data/rad";
 import * as layananRepo from "@/lib/layanan/cms-repo";
+import * as layananRelRepo from "@/lib/layanan/relationship-repo";
 import * as rabRepo from "@/lib/probis/rab";
 import * as ralRepo from "@/lib/layanan/ral";
 import type { RefKind, VersionedRef } from "@/lib/reference/versioned";
@@ -301,7 +307,7 @@ export async function saveOpdPeriod(periodId: string, opdId: string, name: strin
     arg(idSchema, opdId);
     const actor = await periodAdmin();
     await assertPeriodIdWritable(actor, periodId);
-    await opdRepo.saveOpdPeriod(periodId, opdId, arg(opdNameSchema, name), arg(z.boolean(), active));
+    await opdRepo.saveOpdPeriod(periodId, opdId, arg(opdNameSchema, name), arg(z.boolean(), active), actor);
     refresh({ reference: true });
     return { ok: true, data: undefined };
   } catch (error) {
@@ -314,9 +320,40 @@ export async function createOpd(periodId: string, code: string, name: string): P
     arg(idSchema, periodId);
     const actor = await periodAdmin();
     await assertPeriodIdWritable(actor, periodId);
-    await opdRepo.createOpd(periodId, arg(opdCodeSchema, code), arg(opdNameSchema, name));
+    await opdRepo.createOpd(periodId, arg(opdCodeSchema, code), arg(opdNameSchema, name), actor);
     refresh({ reference: true });
     return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Hapus OPD dari periode terpilih secara aman (nonaktifkan); seluruh rekaman dan periode lain dipertahankan. */
+export async function removeOpdPeriod(periodId: string, opdId: string): Promise<ActionResult<{ records: number }>> {
+  try {
+    arg(idSchema, periodId);
+    arg(idSchema, opdId);
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, periodId);
+    const data = await opdRepo.removeOpdPeriod(periodId, opdId, actor);
+    refresh({ reference: true });
+    return { ok: true, data };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Gabungkan isian dua OPD dalam satu periode tanpa menghapus record maupun jejak riwayatnya. */
+export async function mergeOpdPeriod(periodId: string, sourceId: string, targetId: string): Promise<ActionResult<{ source: string; target: string; moved: Record<string, number> }>> {
+  try {
+    arg(idSchema, periodId);
+    arg(idSchema, sourceId);
+    arg(idSchema, targetId);
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, periodId);
+    const data = await opdRepo.mergeOpdPeriod(periodId, sourceId, targetId, actor);
+    refresh({ reference: true });
+    return { ok: true, data };
   } catch (error) {
     return fail(error);
   }
@@ -423,29 +460,20 @@ export async function updateDomainRelationship(input: {
   relatedIds: string[];
 }): Promise<ActionResult<{ linked: number; unlinked: number }>> {
   try {
-    // Validate input
-    if (!input.recordId) throw new Error("ID record tidak valid.");
-    if (!input.recordDomain) throw new Error("Domain record tidak valid.");
-    if (!input.relationshipKey) throw new Error("Relationship key tidak valid.");
-    if (!Array.isArray(input.relatedIds)) throw new Error("Related IDs harus berupa array.");
-
+    const parsed = z.object({
+      recordId: z.string().uuid(),
+      recordDomain: z.enum(["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan"]),
+      relationshipKey: z.string().min(1).max(32),
+      relatedIds: z.array(z.string().uuid()).max(200),
+    }).safeParse(input);
+    if (!parsed.success) throw new Error("Data hubungan tidak valid.");
     const actor = await currentActor();
-
-    // Check permission - user must be able to edit the record
-    // For now, check if user can edit in that domain
-    if (!can.edit(actor)) throw new Error("Anda tidak memiliki akses untuk mengubah hubungan ini.");
-
-    // TODO: Implement per-domain relationship update logic
-    // This will require domain-specific repository functions like:
-    // - repo.updateProbisRelationships(recordId, relatedIds, actor)
-    // - layananRepo.updateLayananRelationships(recordId, relatedIds, actor)
-    // - etc.
-
-    const linked = input.relatedIds.length;
-    const unlinked = 0; // Track removed relationships
+    const result = await relationshipMutations.updateDomainRelationship(
+      actor, parsed.data.recordDomain, parsed.data.recordId, parsed.data.relationshipKey, parsed.data.relatedIds,
+    );
 
     refresh();
-    return { ok: true, data: { linked, unlinked } };
+    return { ok: true, data: result };
   } catch (error) {
     return fail(error);
   }
@@ -471,50 +499,53 @@ export async function fetchLinkableItems(input: {
   excludeIds?: string[];
 }): Promise<ActionResult<Array<{ id: string; code: string; name: string; status: SubmissionStatus; opd?: string }>>> {
   try {
-    if (!input.domain) throw new Error("Domain tidak valid.");
-    if (!input.periodId) throw new Error("Period ID tidak valid.");
-
+    const parsed = z.object({
+      domain: z.enum(["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan"]),
+      periodId: z.string().uuid(),
+      excludeIds: z.array(z.string().uuid()).max(200).optional(),
+    }).safeParse(input);
+    if (!parsed.success) throw new Error("Permintaan record tujuan tidak valid.");
     const actor = await currentActor();
-    const excludeSet = new Set(input.excludeIds || []);
+    const availablePeriods = await periods.listPeriods();
+    const selectedPeriod = availablePeriods.find((period) => period.id === parsed.data.periodId);
+    if (!selectedPeriod) throw new Error("Periode tidak ditemukan.");
+    assertPeriodWritable(actor, selectedPeriod.name);
+    if (!can.edit(actor, { status: "draft", opdId: actor.opdId, period: selectedPeriod.name })) {
+      throw new Error("Anda tidak memiliki akses untuk mengelola hubungan pada periode ini.");
+    }
+    if (!can.readAll(actor) && !actor.opdId) throw new Error("Akun belum memiliki cakupan OPD.");
 
     let items: Array<{ id: string; code: string; name: string; status: SubmissionStatus; opd?: string }> = [];
 
-    // Fetch items per domain
-    // TODO: Implement per-domain fetch with proper scoping
-    switch (input.domain) {
+    switch (parsed.data.domain) {
       case "probis": {
-        // Fetch approved probis for this period
-        // items = await repo.getApprovedProbis(actor, input.periodId);
+        items = await repo.getApprovedProbisForLinking(actor, parsed.data.periodId);
         break;
       }
       case "layanan": {
-        // Fetch approved layanan for this period
-        // items = await layananRepo.getApprovedLayanan(actor, input.periodId);
+        items = await layananRelRepo.getApprovedLayananForLinking(actor, parsed.data.periodId);
         break;
       }
       case "data": {
-        // Fetch approved datasets for this period
-        // items = await dataRepo.getApprovedDatasets(actor, input.periodId);
+        items = await dataRelRepo.getApprovedDataForLinking(actor, parsed.data.periodId);
         break;
       }
       case "aplikasi": {
-        // Fetch approved aplikasi for this period
-        // items = await aplikasiRepo.getApprovedAplikasi(actor, input.periodId);
+        items = await aplikasiRelRepo.getApprovedAplikasiForLinking(actor, parsed.data.periodId);
         break;
       }
       case "infrastruktur": {
-        // Fetch approved infrastruktur components for this period
-        // items = await infraRepo.getApprovedInfrastruktur(actor, input.periodId);
+        items = await infraRelRepo.getApprovedInfrastrukturForLinking(actor, parsed.data.periodId);
         break;
       }
       case "keamanan": {
-        // Fetch approved keamanan activities
-        // items = await keamananRepo.getApprovedKeamanan(actor, input.periodId);
+        items = await keamananRelRepo.getApprovedKeamananForLinking(actor, parsed.data.periodId);
         break;
       }
     }
 
     // Filter out excluded items
+    const excludeSet = new Set(parsed.data.excludeIds ?? []);
     const filtered = items.filter((item) => !excludeSet.has(item.id));
 
     return { ok: true, data: filtered };

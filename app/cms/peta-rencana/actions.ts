@@ -91,7 +91,7 @@ export async function deleteRencana(id: string): Promise<ActionResult> {
     arg(idSchema, id);
     const actor = await manager();
     await assertRencanaWritable(actor, id);
-    await repo.deleteRencana(id);
+    await repo.deleteRencana(id, actor);
     refresh();
     return { ok: true, data: undefined };
   } catch (error) {

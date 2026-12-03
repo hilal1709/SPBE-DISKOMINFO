@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { loadAnime, motionOk } from "@/components/motion/anime-lazy";
 import { useInView } from "@/hooks/use-in-view";
 import { domainKeys, domains, type DomainKey } from "@/lib/domains";
@@ -22,6 +22,7 @@ export function DomainMap({ nodes, pairs, selected, onSelect, securityVisible }:
   onSelect: (domain: DomainKey) => void; securityVisible: boolean;
 }) {
   const columns = domainKeys.filter((d) => d !== "keamanan" || securityVisible);
+  const [hover, setHover] = useState<DomainKey | null>(null);
   const totals = useMemo(() => {
     const map = new Map<DomainKey, number>();
     for (const n of nodes) map.set(n.domain, (map.get(n.domain) ?? 0) + 1);
@@ -37,6 +38,9 @@ export function DomainMap({ nodes, pairs, selected, onSelect, securityVisible }:
     }
     return map;
   }, [pairs]);
+  const maxTotal = Math.max(1, ...totals.values());
+  const maxRelationCount = Math.max(1, ...[...relations.values()].map((relation) => relation.count));
+  const nodeRadius = (d: DomainKey) => 20 + 16 * Math.sqrt((totals.get(d) ?? 0) / maxTotal);
 
   // anime.js: garis relasi tergambar dan simpul domain muncul saat peta pertama terlihat (sekali, lazy).
   const [ref, inView] = useInView<HTMLDivElement>();
@@ -48,11 +52,10 @@ export function DomainMap({ nodes, pairs, selected, onSelect, securityVisible }:
     let active = true;
     loadAnime().then(({ createTimeline, stagger }) => {
       if (!active) return;
-      const lines = el.querySelectorAll("[data-line]"), nodesEl = el.querySelectorAll("[data-node]"), labels = el.querySelectorAll("[data-count]");
+      const lines = el.querySelectorAll("[data-line]"), nodesEl = el.querySelectorAll("[data-node]");
       const timeline = createTimeline();
       if (nodesEl.length) timeline.add(nodesEl, { scale: [0.85, 1], opacity: [0, 1], duration: 450, delay: stagger(60), ease: "out(3)" }, 0);
       if (lines.length) timeline.add(lines, { strokeDashoffset: [1, 0], duration: 900, delay: stagger(70), ease: "inOut(2)" }, 150);
-      if (labels.length) timeline.add(labels, { opacity: [0, 1], duration: 300, delay: stagger(50) }, 700);
       undo = () => void timeline.revert();
     });
     return () => { active = false; undo?.(); };
@@ -60,29 +63,50 @@ export function DomainMap({ nodes, pairs, selected, onSelect, securityVisible }:
 
   return <div ref={ref} className="grid gap-4">
     <p className="text-sm text-muted-foreground">Klik domain untuk melihat record.</p>
-    <div className="relative mx-auto hidden aspect-[920/550] w-full max-w-[680px] rounded-2xl bg-muted/30 md:block">
-      <svg viewBox="0 0 920 550" className="absolute inset-0 size-full" aria-hidden="true">
+    <div className="relative mx-auto hidden aspect-[920/550] w-full max-w-[760px] rounded-2xl bg-muted/30 md:block" aria-label="Peta relasi domain">
+      <svg viewBox="0 0 920 550" className="absolute inset-0 size-full" role="group" aria-label="Keterhubungan enam domain SPBE">
         {[...relations.entries()].map(([key, row]) => {
           const a = positions[row.source], b = positions[row.target];
-          const active = !selected || selected === row.source || selected === row.target;
+          const active = hover ? hover === row.source || hover === row.target : !selected || selected === row.source || selected === row.target;
           const cx = (a.x + b.x) / 2 + (a.x === b.x ? (row.source === "aplikasi" ? -110 : 110) : 0);
           const cy = (a.y + b.y) / 2 + (a.y === b.y ? -85 : 0);
-          const x = (a.x + 2 * cx + b.x) / 4, y = (a.y + 2 * cy + b.y) / 4;
-          return <g key={key} opacity={active ? 1 : 0.15}>
-            <path data-line pathLength={1} strokeDasharray={1} d={`M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`} fill="none" stroke={`var(${a.color})`} strokeWidth={Math.min(12, 2 + Math.log2(row.count + 1))} strokeOpacity={0.55} />
-            <g data-count><rect x={x - 40} y={y - 12} width={80} height={24} rx={12} className="fill-card stroke-border" />
-            <text x={x} y={y + 4} textAnchor="middle" className="fill-foreground text-[11px] font-semibold">{format(row.count)} relasi</text></g>
+          return <g key={key} opacity={active ? 1 : 0.12}>
+            <path data-line pathLength={1} strokeDasharray={1} d={`M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`} fill="none" stroke={`var(${a.color})`} strokeWidth={1.5 + 7 * Math.sqrt(row.count / maxRelationCount)} strokeLinecap="round" strokeOpacity={active ? 0.5 : 0.18} className="transition-[opacity,stroke-width] duration-200">
+              <title>{`${domains[row.source].label} terhubung dengan ${domains[row.target].label}: ${format(row.count)} relasi`}</title>
+            </path>
+            <g>
+              <title>{`${domains[row.source].label} ↔ ${domains[row.target].label}: ${format(row.count)} relasi`}</title>
+            </g>
+          </g>;
+        })}
+        {columns.map((d) => {
+          const radius = nodeRadius(d);
+          const active = hover ? hover === d : !selected || selected === d;
+          const count = totals.get(d) ?? 0;
+          return <g key={d} transform={`translate(${positions[d].x} ${positions[d].y})`} pointerEvents="none" opacity={active ? 1 : 0.35}>
+            <title>{`${domains[d].label}: ${format(count)} record. Pilih untuk menyaring relasi.`}</title>
+            <g data-node style={{ transformBox: "fill-box", transformOrigin: "center" }}>
+              <circle r={radius + (selected === d ? 4 : 0)} fill={`var(${positions[d].color})`} stroke="var(--card)" strokeWidth={4} className="transition-[r,opacity] duration-200" />
+              {selected === d && <circle r={radius + 9} fill="none" stroke={`var(${positions[d].color})`} strokeWidth={2} strokeDasharray="3 3" />}
+            </g>
+            <text y={radius + 20} textAnchor="middle" className="fill-foreground text-[13px] font-semibold" style={{ fontFamily: "var(--font-jakarta)" }}>
+              {domains[d].label}
+              <tspan className="fill-muted-foreground font-normal tabular-nums"> {format(count)}</tspan>
+            </text>
           </g>;
         })}
       </svg>
-      {columns.map((d) => <button key={d} data-node type="button" aria-pressed={selected === d} onClick={() => onSelect(d)}
-        style={{ left: `${positions[d].x / 920 * 100}%`, top: `${positions[d].y / 550 * 100}%`, backgroundColor: `var(${positions[d].color})` }}
-        className={cn("absolute flex aspect-square w-[16%] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-4 border-background p-2 text-center text-on-brand shadow-card transition-shadow hover:shadow-raised focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring", d === "aplikasi" && "text-primary-foreground", selected === d && "ring-2 ring-foreground ring-offset-4 ring-offset-background")}>
-        <span className="text-xs font-bold">{domains[d].label}</span>
-        <span className="mt-1 text-lg font-bold">{format(totals.get(d) ?? 0)}</span>
-        <span className="text-[10px]">record</span>
-      </button>)}
+      {columns.map((d) => <button key={d} type="button" data-domain-node aria-label={`${domains[d].label}: ${format(totals.get(d) ?? 0)} record`}
+        title={`${domains[d].label}: ${format(totals.get(d) ?? 0)} record. Pilih untuk menyaring relasi.`} aria-pressed={selected === d}
+        onMouseEnter={() => setHover(d)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(d)} onBlur={() => setHover(null)} onClick={() => onSelect(d)}
+        style={{ left: `${positions[d].x / 920 * 100}%`, top: `${positions[d].y / 550 * 100}%` }}
+        className="absolute z-10 aspect-square w-[12%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" />)}
     </div>
+    <ul className="hidden divide-y text-sm md:grid md:grid-cols-2 md:gap-x-6">
+      {[...relations.entries()].filter(([, row]) => !selected || row.source === selected || row.target === selected).map(([key, row]) => <li key={key} className="flex items-center justify-between gap-3 py-3">
+        <span>{domains[row.source].label} · {domains[row.target].label}</span><span className="shrink-0 rounded-full bg-muted px-3 py-1 text-xs font-semibold">{format(row.count)} relasi</span>
+      </li>)}
+    </ul>
     <div className="grid grid-cols-2 gap-3 md:hidden">
       {columns.map((d) => <button key={d} type="button" aria-pressed={selected === d} onClick={() => onSelect(d)}
         style={{ backgroundColor: `var(${positions[d].color})` }}

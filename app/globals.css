@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../.next";
+@source not "../.worktrees";
 @source not "../.next-strix";
 @source not "../strix_runs";
 @source not "../graphify-out";

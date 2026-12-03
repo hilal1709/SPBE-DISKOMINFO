@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { PoolClient } from "pg";
 import type { Actor } from "@/lib/access";
+import { can } from "@/lib/permissions";
 import { cached, TAGS } from "@/lib/cache";
 import { codeSequence, insertMany } from "@/lib/cms/batch";
 import { getDb } from "@/lib/db";
@@ -21,7 +22,7 @@ function db() {
 
 const SELECT = `
   select pb.id, pb.code, pb.name, pb.description, o.code as opd_code, coalesce(op.name, o.name) as opd_name, o.id as opd_id,
-         ap.name as period, pb.probis_status, pb.status::text as status,
+         ap.name as period, pb.period_id, pb.probis_status, pb.status::text as status,
          r1.code as rab1, r2.code as rab2, r3.code as rab3, r4.code as rab4, r5.code as rab5, pb.rab_l4, pb.rab_l5,
          pb.strategic_goal, pb.iku, pb.iku_target, pb.iku_realization, pb.updated_at, pb.is_sample, pb.rab_review,
          pb.bpmn_xml is not null as has_diagram
@@ -509,3 +510,212 @@ async function loadOpdCodeOf(id: string) {
 /** Bacaan ber-cache (dibagi semua request, dibuang saat CMS menyimpan). */
 export const cmsSummary = cached(loadCmsSummary, "probis/repo:cmsSummary", [TAGS.content]);
 export const opdCodeOf = cached(loadOpdCodeOf, "probis/repo:opdCodeOf", [TAGS.reference]);
+
+
+/* ---------- RELATIONSHIP QUERIES (Scope 2 - Domain Integration) ---------- */
+
+export type RelationshipItem = {
+  id: string;
+  code: string;
+  name: string;
+  status: SubmissionStatus;
+  opdName?: string;
+};
+
+/**
+ * Get Probis dengan semua M2M relationships (layanan, data, aplikasi, infrastruktur).
+ * Digunakan di detail page untuk tampilkan relationships.
+ */
+export async function getProbisWithRelationships(id: string): Promise<
+  (ProbisRecord & {
+    periodId: string;
+    layanan: RelationshipItem[];
+    data: RelationshipItem[];
+    aplikasi: RelationshipItem[];
+    infrastruktur: RelationshipItem[];
+  }) | null
+> {
+  const query = `
+    ${SELECT},
+    coalesce((
+      select json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name, 'status', s.status::text, 'opdName', coalesce(sop.name, so.name)) order by s.code)
+      from service_process_businesses spb
+      join services s on s.id = spb.service_id
+      join opd so on so.id = s.opd_id
+      left join opd_periods sop on sop.opd_id = so.id and sop.period_id = s.period_id
+      where spb.process_business_id = pb.id and s.period_id = pb.period_id
+    ), '[]') as layanan,
+    coalesce((
+      select json_agg(json_build_object('id', d.id, 'code', d.code, 'name', d.name, 'status', d.status::text, 'opdName', coalesce(dop.name, do.name)) order by d.code)
+      from dataset_process_businesses dpb
+      join datasets d on d.id = dpb.dataset_id
+      join opd do on do.id = d.opd_id
+      left join opd_periods dop on dop.opd_id = do.id and dop.period_id = d.period_id
+      where dpb.process_business_id = pb.id and d.period_id = pb.period_id
+    ), '[]') as data,
+    coalesce((
+      select json_agg(json_build_object('id', a.id, 'code', a.code, 'name', a.name, 'status', a.status::text, 'opdName', coalesce(aop.name, ao.name)) order by a.code)
+      from application_process_businesses apb
+      join applications a on a.id = apb.application_id
+      join opd ao on ao.id = a.opd_id
+      left join opd_periods aop on aop.opd_id = ao.id and aop.period_id = a.period_id
+      where apb.process_business_id = pb.id and a.period_id = pb.period_id
+    ), '[]') as aplikasi,
+    coalesce((
+      select json_agg(json_build_object('id', i.id, 'code', i.code, 'name', i.name, 'status', i.status::text, 'opdName', coalesce(iop.name, io.name)) order by i.code)
+      from infrastructure_process_businesses ipb
+      join infrastructures i on i.id = ipb.infrastructure_id
+      join opd io on io.id = i.opd_id
+      left join opd_periods iop on iop.opd_id = io.id and iop.period_id = i.period_id
+      where ipb.process_business_id = pb.id and i.period_id = pb.period_id
+    ), '[]') as infrastruktur
+    where pb.id = $1
+  `;
+
+  const { rows } = await db().query(query, [id]);
+  if (!rows[0]) return null;
+
+  const record = toRecord(rows[0]);
+  return {
+    ...record,
+    periodId: rows[0].period_id,
+    layanan: rows[0].layanan || [],
+    data: rows[0].data || [],
+    aplikasi: rows[0].aplikasi || [],
+    infrastruktur: rows[0].infrastruktur || [],
+  };
+}
+
+/**
+ * Get approved Probis untuk suatu period (untuk linking dari domain lain).
+ * Hanya tampilkan probis dengan status 'approved'.
+ */
+export async function getApprovedProbisForLinking(actor: Actor, periodId: string): Promise<RelationshipItem[]> {
+  const opdScope = can.lockedOpd(actor) || null;
+  const query = `
+    select pb.id, pb.code, pb.name, pb.status::text as status, coalesce(op.name, o.name) as opd_name
+    from process_businesses pb
+    join opd o on o.id = pb.opd_id
+    left join opd_periods op on op.opd_id = o.id and op.period_id = pb.period_id
+    where pb.period_id = $1
+      and pb.status = 'approved'
+      and ($2::uuid is null or pb.opd_id = $2)
+    order by pb.code
+  `;
+
+  const { rows } = await db().query(query, [periodId, opdScope]);
+  return rows.map((r) => ({
+    id: r.id,
+    code: r.code,
+    name: r.name,
+    status: r.status as SubmissionStatus,
+    opdName: r.opd_name,
+  }));
+}
+
+/**
+ * Update Probis → Layanan relationships.
+ * Delete existing links, insert new links.
+ */
+export async function updateProbisLayanan(probisId: string, layananIds: string[]): Promise<{ linked: number; unlinked: number }> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+
+    // Delete existing
+    const deleteResult = await client.query("DELETE FROM service_process_businesses WHERE process_business_id = $1", [probisId]);
+    const unlinked = deleteResult.rowCount || 0;
+
+    // Insert new
+    if (layananIds.length > 0) {
+      const values = layananIds.map((lid, i) => `($1, $${i + 2})`).join(", ");
+      await client.query(`INSERT INTO service_process_businesses (process_business_id, service_id) VALUES ${values}`, [probisId, ...layananIds]);
+    }
+
+    await client.query("COMMIT");
+    return { linked: layananIds.length, unlinked };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Update Probis → Data relationships.
+ */
+export async function updateProbisData(probisId: string, dataIds: string[]): Promise<{ linked: number; unlinked: number }> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+
+    const deleteResult = await client.query("DELETE FROM dataset_process_businesses WHERE process_business_id = $1", [probisId]);
+    const unlinked = deleteResult.rowCount || 0;
+
+    if (dataIds.length > 0) {
+      const values = dataIds.map((did, i) => `($1, $${i + 2})`).join(", ");
+      await client.query(`INSERT INTO dataset_process_businesses (process_business_id, dataset_id) VALUES ${values}`, [probisId, ...dataIds]);
+    }
+
+    await client.query("COMMIT");
+    return { linked: dataIds.length, unlinked };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Update Probis → Aplikasi relationships.
+ */
+export async function updateProbisAplikasi(probisId: string, aplikasiIds: string[]): Promise<{ linked: number; unlinked: number }> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+
+    const deleteResult = await client.query("DELETE FROM application_process_businesses WHERE process_business_id = $1", [probisId]);
+    const unlinked = deleteResult.rowCount || 0;
+
+    if (aplikasiIds.length > 0) {
+      const values = aplikasiIds.map((aid, i) => `($1, $${i + 2})`).join(", ");
+      await client.query(`INSERT INTO application_process_businesses (process_business_id, application_id) VALUES ${values}`, [probisId, ...aplikasiIds]);
+    }
+
+    await client.query("COMMIT");
+    return { linked: aplikasiIds.length, unlinked };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Update Probis → Infrastruktur relationships.
+ */
+export async function updateProbisInfrastruktur(probisId: string, infraIds: string[]): Promise<{ linked: number; unlinked: number }> {
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+
+    const deleteResult = await client.query("DELETE FROM infrastructure_process_businesses WHERE process_business_id = $1", [probisId]);
+    const unlinked = deleteResult.rowCount || 0;
+
+    if (infraIds.length > 0) {
+      const values = infraIds.map((iid, i) => `($1, $${i + 2})`).join(", ");
+      await client.query(`INSERT INTO infrastructure_process_businesses (process_business_id, infrastructure_id) VALUES ${values}`, [probisId, ...infraIds]);
+    }
+
+    await client.query("COMMIT");
+    return { linked: infraIds.length, unlinked };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}

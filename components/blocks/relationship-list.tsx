@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/blocks/empty-state";
 import { Icon } from "@/components/icon";
 import type { SubmissionStatus } from "@/lib/types";
 import Link from "next/link";
+import { ArrowRight01Icon, GridIcon, DatabaseIcon, PackageIcon, ServerStack01Icon, Shield01Icon, ArrowRight02Icon } from "@hugeicons/core-free-icons";
 
 export type RelatedItem = {
   id: string;
@@ -62,16 +63,16 @@ export function RelationshipList({
   const isEmpty = !items || items.length === 0;
 
   // Icon mapping per domain
-  const domainIcons: Record<string, string> = {
-    probis: "arrow-right",
-    layanan: "layout-grid",
-    data: "database",
-    aplikasi: "package",
-    infrastruktur: "server",
-    keamanan: "shield-check",
+  const domainIcons = {
+    probis: ArrowRight01Icon,
+    layanan: GridIcon,
+    data: DatabaseIcon,
+    aplikasi: PackageIcon,
+    infrastruktur: ServerStack01Icon,
+    keamanan: Shield01Icon,
   };
 
-  const icon = domain ? domainIcons[domain] || "arrow-right" : "arrow-right";
+  const iconComponent = domain ? domainIcons[domain as keyof typeof domainIcons] || ArrowRight01Icon : ArrowRight01Icon;
 
   return (
     <Card className="border border-muted/50 bg-muted/30 p-4">
@@ -88,7 +89,7 @@ export function RelationshipList({
 
       {isEmpty ? (
         <EmptyState
-          icon="inbox"
+          illustration="empty"
           title={emptyText || "Belum ada hubungan"}
           description={`Tidak ada ${title.toLowerCase()} untuk record ini.`}
         />
@@ -96,7 +97,7 @@ export function RelationshipList({
         <div className="space-y-2">
           {items.map((item) => (
             <div key={item.id} className="group flex items-center gap-2 rounded-lg border border-transparent p-2 transition-colors hover:border-primary/50 hover:bg-primary/5">
-              <Icon icon={icon} className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+              <Icon icon={iconComponent} className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
 
               {renderItem ? (
                 renderItem(item)
@@ -120,7 +121,7 @@ export function RelationshipList({
                   onClick={() => onItemClick(item)}
                   aria-label={`Buka ${item.name}`}
                 >
-                  <Icon icon="chevron-right" className="h-4 w-4" />
+                  <Icon icon={ArrowRight02Icon} className="h-4 w-4" />
                 </Button>
               )}
             </div>

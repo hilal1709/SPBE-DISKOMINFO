@@ -4,9 +4,10 @@ import { UnsavedGuard } from "@/components/cms/unsaved-guard";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { CheckmarkCircle02Icon, FloppyDiskIcon } from "@hugeicons/core-free-icons";
+import { Cancel01Icon, CheckmarkCircle02Icon, FloppyDiskIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { saveRencana } from "@/app/cms/peta-rencana/actions";
+import { proposeGapAction } from "@/app/cms/gap-analysis/actions";
 import { Segmented } from "@/components/blocks/segmented";
 import { Icon } from "@/components/icon";
 import { Illustration } from "@/components/illustrations/illustration";
@@ -26,6 +27,9 @@ import { inisiatifBySasaran } from "@/lib/peta-rencana/sasaran";
 import type { RencanaInput } from "@/lib/peta-rencana/schema";
 import { ikuBySasaran, sasaranStrategis, type PeriodOptions } from "@/lib/probis/reference";
 import type { RencanaLink, RencanaRecord } from "@/lib/types";
+import type { GapRecord } from "@/lib/types";
+import type { RencanaHistoryRow } from "@/lib/peta-rencana/cms-repo";
+import { ruleConfig, type GapRule } from "@/lib/gap/rules";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
@@ -49,34 +53,39 @@ type Values = {
   tautan: RencanaLink[];
 };
 
-const fromRecord = (r: RencanaRecord | null, active: string): Values => ({
-  opd: r?.opdCode ?? "",
-  period: r?.period || active,
-  year: r ? String(r.year) : "",
-  sasaran: r?.sasaran ?? "",
+const fromRecord = (r: RencanaRecord | null, active: string, gap?: GapRecord): Values => {
+  const subjectDomain = gap?.rule ? ruleConfig[gap.rule as GapRule]?.subjectDomain : undefined;
+  const startYear = gap?.period.split(/[–-]/).map(Number)[0];
+  return {
+  opd: r?.opdCode ?? gap?.opdCode ?? "",
+  period: r?.period || gap?.period || active,
+  year: r ? String(r.year) : gap?.period ? String(startYear ?? "") : "",
+  sasaran: r?.sasaran ?? gap?.sasaran ?? "",
   inisiatif: r?.inisiatif ?? "",
-  muatan: r?.muatan ?? "",
+  muatan: r?.muatan ?? gap?.domain ?? "",
   program: r?.program ?? "",
-  name: r?.name ?? "",
-  target: r?.target ?? "",
+  name: r?.name ?? gap?.rekomendasi ?? "",
+  target: r?.target ?? gap?.target ?? "",
   jumlah: r ? String(r.jumlah) : "1",
   satuan: r?.satuan ?? "Kegiatan",
   status: r?.status ?? "direncanakan",
   realisasi: r?.realisasi ?? "",
   evaluasi: r?.evaluasi ?? "",
-  source: r?.source ?? "manual",
-  sourceRef: r?.sourceRef ?? "",
-  tautan: r?.tautan ?? [],
-});
+  source: r?.source ?? (gap ? "gap" : "manual"),
+  sourceRef: r?.sourceRef ?? gap?.code ?? "",
+  tautan: r?.tautan ?? (gap?.subjectCode && subjectDomain ? [{ domain: subjectDomain, code: gap.subjectCode, name: gap.subjectName }] : []),
+};
+};
 
 /** Form kegiatan Peta Rencana: muatan → sasaran & inisiatif → kegiatan & target, lalu evaluasi & realisasi terpisah. */
-export function RencanaForm({ record, periods: { periods, active } }: { record: RencanaRecord | null; periods: PeriodOptions }) {
+export function RencanaForm({ record, periods: { periods, active }, gap, history = [] }: { record: RencanaRecord | null; periods: PeriodOptions; gap?: GapRecord; history?: RencanaHistoryRow[] }) {
   const opd = useOpd();
   const muatanBook = useMuatan();
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLDivElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, active));
+  const [values, setValues] = useState<Values>(() => fromRecord(record, active, gap));
+  const [showRoadmapIllustration, setShowRoadmapIllustration] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, startSaving] = useTransition();
   const [done, setDone] = useState(false);
@@ -108,7 +117,8 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
 
   const submit = () => {
     startSaving(async () => {
-      const result = await saveRencana({ ...values, muatan: values.muatan || undefined, tautan: values.tautan.map(({ domain, code }) => ({ domain, code })) } as RencanaInput, { id: record?.id });
+      const input = { ...values, muatan: values.muatan || undefined, tautan: values.tautan.map(({ domain, code }) => ({ domain, code })) } as RencanaInput;
+      const result = gap && !record ? await proposeGapAction(gap.id, input) : await saveRencana(input, { id: record?.id });
       if (!result.ok) {
         setErrors(result.fields ?? {});
         toast.error(result.error);
@@ -130,7 +140,7 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
   );
 
   return (
-    <Reveal className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start">
+    <Reveal className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
       <form ref={form} onSubmit={(e) => (e.preventDefault(), submit())} className="grid min-w-0 gap-5" noValidate>
         <Card data-reveal>
           <CardHeader>
@@ -257,8 +267,8 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
               {values.source !== "manual" && (
                 <Field>
                   <FieldLabel htmlFor="sourceRef">Asal usulan</FieldLabel>
-                  <Input id="sourceRef" value={values.sourceRef} onChange={(e) => set("sourceRef", e.target.value)} />
-                  <FieldDescription>{sourceLabel[values.source]}</FieldDescription>
+                  <Input id="sourceRef" value={values.sourceRef} readOnly aria-readonly="true" />
+                  <FieldDescription>{sourceLabel[values.source]}. Referensi sumber dikunci agar histori asal usulan tetap utuh.</FieldDescription>
                 </Field>
               )}
             </FieldGroup>
@@ -308,12 +318,28 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
         </div>
       </form>
 
-      <Card data-reveal className="hidden gap-3 xl:sticky xl:top-20 xl:flex">
+      <Card data-reveal className="hidden gap-3 lg:sticky lg:top-20 lg:flex">
         <CardContent className="grid gap-3">
-          <Illustration name="roadmap" className="mx-auto w-52" />
+          {showRoadmapIllustration && <div className="relative">
+            <Illustration name="roadmap" loop className="mx-auto w-52" />
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Tutup animasi peta rencana" onClick={() => setShowRoadmapIllustration(false)} className="absolute top-1 right-1">
+              <Icon icon={Cancel01Icon} size={14} />
+            </Button>
+          </div>}
           <p className="text-sm text-muted-foreground">Kegiatan langsung tampil di portal setelah disimpan. Usulan yang belum ter-cover bisa dialihkan ke tahun berikutnya dari pop-up detail.</p>
         </CardContent>
       </Card>
+
+      {!!history.length && <Card data-reveal className="xl:col-span-2">
+        <CardHeader><CardTitle as="h2" className="section-title">Histori perubahan kegiatan</CardTitle></CardHeader>
+        <CardContent className="grid gap-3">
+          {history.map((item) => <div key={item.id} className="grid gap-1 border-b pb-3 last:border-0 last:pb-0 sm:grid-cols-[10rem_1fr_auto] sm:items-start">
+            <span className="text-xs text-muted-foreground">{new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.createdAt))}</span>
+            <span className="text-sm">{rencanaHistoryLabel(item.event)} · {rencanaHistorySummary(item.note)}</span>
+            <span className="text-xs text-muted-foreground">{item.actor}</span>
+          </div>)}
+        </CardContent>
+      </Card>}
 
       <UnsavedGuard values={values} saved={done} />
 
@@ -324,7 +350,7 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
           <DialogDescription>{values.name} · {values.year}</DialogDescription>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             <Button variant="outline" onClick={() => (record ? setDone(false) : (setDone(false), setValues((v) => ({ ...fromRecord(null, active), period: v.period, sasaran: v.sasaran, inisiatif: v.inisiatif, muatan: v.muatan, program: v.program, opd: v.opd }))))}>
-              {record ? "Tetap di sini" : "Tambah lagi"}
+              {record || gap ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push("/cms/peta-rencana")}>
               <Icon icon={CheckmarkCircle02Icon} size={16} />
@@ -335,4 +361,24 @@ export function RencanaForm({ record, periods: { periods, active } }: { record: 
       </Dialog>
     </Reveal>
   );
+}
+
+function rencanaHistoryLabel(event: string) {
+  const labels: Record<string, string> = { created: "Kegiatan dibuat", updated: "Kegiatan diperbarui", deleted: "Kegiatan dihapus", deferred: "Kegiatan dijadwalkan ulang", proposal_rejected: "Usulan ditolak" };
+  return labels[event] ?? event;
+}
+
+function rencanaHistorySummary(note: string) {
+  const json = note.replace(/^\[rencana_id:[^\]]+\]\[rencana_period:[^\]]+\] /, "");
+  try {
+    const data = JSON.parse(json) as { before?: Record<string, unknown>; after?: Record<string, unknown> } & Record<string, unknown>;
+    const labels: Record<string, string> = { name: "kegiatan", year: "tahun", plannedYear: "tahun usulan", plannedPeriod: "periode usulan", sasaran: "sasaran", muatan: "muatan", status: "status", opd: "OPD", period: "periode", opdId: "OPD", periodId: "periode", source: "asal", sourceRef: "referensi gap", priorityBasis: "dasar prioritas", alasan: "alasan" };
+    if (data.before && data.after) {
+      return Object.keys(labels).filter((key) => JSON.stringify(data.before?.[key]) !== JSON.stringify(data.after?.[key]))
+        .map((key) => `${labels[key]}: ${String(data.before?.[key] ?? "—")} → ${String(data.after?.[key] ?? "—")}`).join("; ") || "Tidak ada perubahan isian utama.";
+    }
+    return Object.keys(labels).filter((key) => data[key] !== undefined).map((key) => `${labels[key]}: ${String(data[key])}`).join("; ") || "Kegiatan dicatat.";
+  } catch {
+    return json;
+  }
 }

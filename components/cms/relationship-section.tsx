@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { RelationshipList, type RelatedItem } from "@/components/blocks/relationship-list";
 import { RelationshipManager } from "@/components/cms/relationship-manager";
 import { Icon } from "@/components/icon";
+import { AddCircleIcon, NetworkIcon } from "@hugeicons/core-free-icons";
 import type { SubmissionStatus } from "@/lib/types";
 
 export type RelationshipConfig = {
@@ -19,6 +19,8 @@ export type RelationshipConfig = {
   basePath: string;
   /** Domain type */
   domain: string;
+  /** ID periode untuk membatasi kandidat relasi */
+  periodId: string;
   /** Is this relationship editable? */
   editable?: boolean;
   /** Callback untuk save linking changes */
@@ -108,7 +110,7 @@ export function RelationshipSection({
     <section className="space-y-4">
       <div className="mb-4">
         <h2 className="text-base font-semibold flex items-center gap-2">
-          <Icon icon="network" className="h-5 w-5" />
+          <Icon icon={NetworkIcon} className="h-5 w-5" />
           Hubungan Antar-Domain
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
@@ -142,7 +144,7 @@ export function RelationshipSection({
                       onClick={() => setOpenManagerKey(rel.key)}
                       className="whitespace-nowrap"
                     >
-                      <Icon icon="plus-circle" className="h-3.5 w-3.5" />
+                      <Icon icon={AddCircleIcon} className="h-3.5 w-3.5" />
                       Edit
                     </Button>
                   </div>
@@ -167,7 +169,7 @@ export function RelationshipSection({
                   relationshipTitle={rel.title}
                   currentItemIds={rel.items.map((i) => i.id)}
                   domain={rel.domain}
-                  basePath={rel.basePath}
+                  periodId={rel.periodId}
                   onSave={handleSaveRelationships}
                   isLoading={savingKey === rel.key}
                   validation={rel.validation}
