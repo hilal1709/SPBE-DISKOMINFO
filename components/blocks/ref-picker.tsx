@@ -82,9 +82,11 @@ export function RefPicker({
     if (value && next && chain.l2?.code !== next) onChange(null);
   };
 
-  const groups = (l2 ? [rab.byCode.get(l2)!] : l1 ? childrenOf(l1) : rab.level(2, true)).filter(Boolean).map((g) => {
+  const directEdit = t.ref === "RAB" || t.ref === "RAI";
+  const groups = (l2 ? [rab.byCode.get(l2)!] : l1 ? childrenOf(l1) : rab.level(2, true)).filter((g) => g && (!directEdit || rab.active(g))).map((g) => {
     const items = childrenOf(g.code);
-    return { group: g, items: items.length || !leafL2 ? items : [g] };
+    const selectableGroup = leafL2 && (t.ref !== "RAI" || rab.children(g.code).length === 0);
+    return { group: g, items: items.length || !selectableGroup ? items : [g] };
   }).filter((g) => g.items.length);
   const level2 = l1 ? childrenOf(l1) : rab.level(2, true);
 

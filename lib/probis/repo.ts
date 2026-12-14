@@ -8,6 +8,7 @@ import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
 import { deleteWithAudit } from "@/lib/cms/audit";
 import { pack, type Packed } from "@/lib/pack";
+import { lockRecordPeriods } from "@/lib/reference/period-lock";
 import type { Probis, ProbisRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
 import type { ProbisValues } from "./schema";
 
@@ -237,17 +238,18 @@ async function loadCmsSummary(opdId: string | null) {
 }
 
 async function ids(client: PoolClient, values: Pick<ProbisValues, "opd" | "period" | "rab3">) {
+  await lockRecordPeriods(client, [values.period]);
   const { rows } = await client.query(
     `select (select id from opd where code = $1) as opd_id,
             (select id from architecture_periods where name = $2) as period_id,
             (select r.id from rab_references r join architecture_periods ap on ap.rab_version_id = r.version_id
-              where ap.name = $2 and r.code = $3 and r.level = 3) as rab_id`,
+              where ap.name = $2 and r.code = $3 and r.level = 3 and r.status = 'berlaku') as rab_id`,
     [values.opd, values.period, values.rab3],
   );
   const found = rows[0];
   if (!found.opd_id) throw new Error("Perangkat Daerah tidak ditemukan.");
   if (!found.period_id) throw new Error(`Periode “${values.period}” belum terdaftar. Tambahkan di Pengaturan › Periode Arsitektur.`);
-  if (!found.rab_id) throw new Error(`RAB Level 3 ${values.rab3} tidak ada di versi RAB periode ${values.period}.`);
+  if (!found.rab_id) throw new Error(`RAB Level 3 ${values.rab3} tidak tersedia untuk periode ${values.period}.`);
   return found as { opd_id: string; period_id: string; rab_id: string };
 }
 
@@ -287,6 +289,23 @@ export const LINK_DEEP_SQL = `
   update process_businesses pb set rab5_id = (select r.id from rab_references r where r.code = pb.rab_l5 and r.level = 5 and r.parent_id = pb.rab4_id) where pb.id = any($1);`;
 
 async function linkDeep(client: PoolClient, ids: string[]) {
+  const { rows: [invalid] } = await client.query<{ level: number }>(
+    `select case when pb.rab_l4 is not null and issue.invalid_l4 then 4 else 5 end as level
+     from process_businesses pb
+     join rab_references main on main.id = pb.rab_id
+     left join rab_references l4 on l4.version_id = main.version_id and l4.code = pb.rab_l4
+     left join rab_references l5 on l5.version_id = main.version_id and l5.code = pb.rab_l5
+     cross join lateral (
+       select case when l4.id is null then exists (select 1 from rab_references child where child.parent_id = main.id)
+                   else l4.status <> 'berlaku' or l4.level <> 4 or l4.parent_id is distinct from main.id end as invalid_l4,
+              case when l5.id is null then exists (select 1 from rab_references child where child.parent_id = l4.id and l4.level = 4)
+                   else l5.status <> 'berlaku' or l5.level <> 5 or l5.parent_id is distinct from (case when l4.level = 4 then l4.id end) end as invalid_l5
+     ) issue
+     where pb.id = any($1) and ((pb.rab_l4 is not null and issue.invalid_l4) or (pb.rab_l5 is not null and issue.invalid_l5))
+     limit 1`,
+    [ids],
+  );
+  if (invalid) throw new Error(`Pilihan RAB Level ${invalid.level} sudah tidak tersedia. Muat ulang lalu pilih kembali.`);
   for (const statement of LINK_DEEP_SQL.split(";").map((x) => x.trim()).filter(Boolean)) await client.query(statement, [ids]);
 }
 
@@ -401,12 +420,13 @@ export function transition(id: string, from: SubmissionStatus, to: SubmissionSta
 
 /** OPD, periode, dan RAB L3 untuk semua baris impor dalam satu query; galat sama dengan `ids` untuk baris pertama yang gagal. */
 async function idsMany(client: PoolClient, rows: Pick<ProbisValues, "opd" | "period" | "rab3">[]) {
+  await lockRecordPeriods(client, rows.map((row) => row.period));
   const { rows: found } = await client.query(
     `select t.opd, t.period, t.rab3,
             (select id from opd where code = t.opd) as opd_id,
             (select id from architecture_periods where name = t.period) as period_id,
             (select r.id from rab_references r join architecture_periods ap on ap.rab_version_id = r.version_id
-              where ap.name = t.period and r.code = t.rab3 and r.level = 3) as rab_id
+              where ap.name = t.period and r.code = t.rab3 and r.level = 3 and r.status = 'berlaku') as rab_id
      from (select distinct * from unnest($1::text[], $2::text[], $3::text[])) t(opd, period, rab3)`,
     [rows.map((r) => r.opd), rows.map((r) => r.period), rows.map((r) => r.rab3)],
   );
@@ -416,7 +436,7 @@ async function idsMany(client: PoolClient, rows: Pick<ProbisValues, "opd" | "per
     const ref = byKey.get(`${values.opd}|${values.period}|${values.rab3}`);
     if (!ref?.opd_id) throw new Error("Perangkat Daerah tidak ditemukan.");
     if (!ref.period_id) throw new Error(`Periode “${values.period}” belum terdaftar. Tambahkan di Pengaturan › Periode Arsitektur.`);
-    if (!ref.rab_id) throw new Error(`RAB Level 3 ${values.rab3} tidak ada di versi RAB periode ${values.period}.`);
+    if (!ref.rab_id) throw new Error(`RAB Level 3 ${values.rab3} tidak tersedia untuk periode ${values.period}.`);
     return ref as { opd_id: string; period_id: string; rab_id: string };
   };
 }

@@ -412,13 +412,14 @@ const NONE = "__none";
  */
 export function DeepRabField({ rab, level, parent, value, error, onChange, refLabel = "RAB" }: { rab: RabIndex; level: 4 | 5; parent: string; value: string; error?: string; onChange: (value: string) => void; refLabel?: string }) {
   const options = rab.children(parent, true);
+  const hasReferences = options.length > 0 || (refLabel === "RAB" && rab.children(parent).length > 0);
   const id = `${refLabel.toLowerCase()}L${level}`;
   return (
     <Field data-field={id} data-invalid={!!error || undefined} className="rounded-lg">
       <FieldLabel htmlFor={id}>
         {refLabel} Level {level} <span className="font-normal text-muted-foreground">(opsional)</span>
       </FieldLabel>
-      {options.length ? (
+      {hasReferences ? (
         <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? "" : v)}>
           <SelectTrigger id={id} className="h-auto min-h-9 w-full text-left whitespace-normal" aria-invalid={!!error || undefined}>
             <SelectValue />

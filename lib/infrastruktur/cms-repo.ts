@@ -9,6 +9,7 @@ import { infraTargets, jenisConfig, jenisLabel, type InfraJenis } from "./jenis"
 import type { InfrastrukturValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
 import { importBatch, type ImportBatch } from "@/lib/cms/batch";
+import { lockRecordPeriods } from "@/lib/reference/period-lock";
 
 /** Akses data CMS Domain Infrastruktur (server saja). Pola sama dengan lib/aplikasi/cms-repo.ts. */
 
@@ -193,18 +194,20 @@ export async function dependencyOptions(opd: string, period: string) {
 }
 
 async function ids(client: PoolClient, v: Pick<InfrastrukturValues, "opd" | "period" | "rai" | "jenis" | "relasi" | "aplikasi" | "data" | "probis">, self?: string, batch?: ImportBatch) {
+  if (!batch) await lockRecordPeriods(client, [v.period]);
   const read = batch?.lookup ?? ((sql: string, params: unknown[]) => client.query(sql, params));
   const { rows } = await read(
     `select (select id from opd where code = $1) as opd_id,
             (select id from architecture_periods where name = $2) as period_id,
             (select r.id from rai_references r join architecture_periods ap on ap.rai_version_id = r.version_id
-              where ap.name = $2 and r.code = $3 and r.level in (2, 3)) as rai_id`,
+              where ap.name = $2 and r.code = $3 and r.status = 'berlaku'
+                and (r.level = 3 or (r.level = 2 and not exists (select 1 from rai_references child where child.parent_id = r.id)))) as rai_id`,
     [v.opd, v.period, v.rai],
   );
   const found = rows[0];
   if (!found.opd_id) throw new Error("Instansi tidak ditemukan.");
   if (!found.period_id) throw new Error(`Periode “${v.period}” belum terdaftar. Tambahkan di Pengaturan › Periode Arsitektur.`);
-  if (!found.rai_id) throw new Error(`RAI ${v.rai} tidak ada di versi RAI periode ${v.period}.`);
+  if (!found.rai_id) throw new Error(`RAI ${v.rai} tidak tersedia untuk periode ${v.period}.`);
   const pick = (table: string, codes: string[], cols = "id, code") =>
     codes.length ? read(`select ${cols} from ${table} where period_id = $1 and code = any($2)`, [found.period_id, codes]) : Promise.resolve({ rows: [] as Record<string, string>[] });
   // Berurutan: satu klien transaksi tidak boleh menjalankan kueri paralel.
@@ -339,6 +342,7 @@ export function transition(id: string, from: SubmissionStatus, to: SubmissionSta
 export function importRows(rows: (InfrastrukturValues & { code?: string | null })[], actor: Actor, status: SubmissionStatus, update: boolean) {
   importStatus(status);
   return tx(async (client) => {
+    await lockRecordPeriods(client, rows.map((row) => row.period));
     let created = 0,
       updated = 0,
       skipped = 0;

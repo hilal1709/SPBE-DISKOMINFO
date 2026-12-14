@@ -9,6 +9,7 @@ export const rai = makeVersionedRef({
   versionTable: "rai_versions",
   changeTable: "rai_changes",
   periodColumn: "rai_version_id",
+  activePeriodEdits: {},
   sampleSet: sampleRaiSet,
   usage: { table: "infrastructures", col: "rai", unit: "infrastruktur" },
   // Template analis baru memuat RAI sampai Level 2.

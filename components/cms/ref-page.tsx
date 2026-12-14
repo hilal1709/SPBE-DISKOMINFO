@@ -8,9 +8,26 @@ export async function RefPage({ kind, repo, versi }: { kind: RefKind; repo: Vers
   const actor = await currentActor();
   if (!can.manageReference(actor, kind)) return <NoAccess title="Halaman ini untuk pengelola referensi arsitektur" />;
   const versions = await repo.listVersions();
-  // Bawaan: draf terbaru bila ada, selain itu versi terbit terbaru.
-  const current = versions.find((v) => v.id === versi) ?? [...versions].reverse().find((v) => v.status === "draft") ?? versions.at(-1);
+  const activePeriod = actor.activePeriod;
+  const active = repo.editsActivePeriod && activePeriod
+    ? versions.find((v) => v.status === "published" && v.periods.includes(activePeriod))
+    : undefined;
+  const latest = [...versions].reverse();
+  const preferred = repo.editsActivePeriod ? active ?? latest.find((v) => v.status === "published") : latest.find((v) => v.status === "draft");
+  const current = versions.find((v) => v.id === versi) ?? preferred ?? latest[0];
   if (!current) return <NoAccess title={`Belum ada versi ${repo.label}`} description="Jalankan migrasi database terlebih dahulu." />;
   const [nodes, changes] = await Promise.all([repo.versionNodes(current.id), repo.versionChanges(current.id)]);
-  return <RefManager key={current.id} kind={kind} versions={versions} current={current} nodes={nodes} changes={changes} />;
+  return (
+    <RefManager
+      key={current.id}
+      kind={kind}
+      versions={versions}
+      current={current}
+      nodes={nodes}
+      changes={changes}
+      editsActivePeriod={repo.editsActivePeriod}
+      activePeriod={active?.id === current.id ? activePeriod : undefined}
+      hasActiveVersion={!!active}
+    />
+  );
 }

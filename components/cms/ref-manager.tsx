@@ -36,6 +36,7 @@ type KindText = (typeof kinds)[RefKind];
 
 const actionLabel = (t: KindText): Record<string, string> => ({
   buat_versi: "Versi dibuat",
+  revisi_periode: "Revisi periode dibuat",
   tambah: `${t.ref} ditambah`,
   ubah_nama: "Nama diubah",
   ubah_kode: "Kode diubah",
@@ -49,15 +50,24 @@ const actionLabel = (t: KindText): Record<string, string> => ({
 
 type Editing = { mode: "edit"; node: ManagedNode } | { mode: "add"; parent: ManagedNode | null } | null;
 
-/**
- * Pengelola referensi berversi (RAB atau RAL). Versi draf bebas diubah (kode, nama, induk, status);
- * versi terbit hanya koreksi nama. Versi dipakai periode lewat halaman Periode Arsitektur.
- */
-export function RefManager({ kind, versions, current, nodes, changes }: { kind: RefKind; versions: VersionInfo[]; current: VersionInfo; nodes: ManagedNode[]; changes: RefChange[] }) {
+export function RefManager({
+  kind, versions, current, nodes, changes, editsActivePeriod, activePeriod, hasActiveVersion,
+}: {
+  kind: RefKind;
+  versions: VersionInfo[];
+  current: VersionInfo;
+  nodes: ManagedNode[];
+  changes: RefChange[];
+  editsActivePeriod: boolean;
+  activePeriod?: string;
+  hasActiveVersion: boolean;
+}) {
   const t = kinds[kind];
   const labels = actionLabel(t);
   const router = useRouter();
   const draft = current.status === "draft";
+  const canManageNodes = draft || !!activePeriod;
+  const canEdit = canManageNodes || !editsActivePeriod;
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [opened, setOpened] = useState<string | null>(null);
@@ -116,6 +126,11 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
       after?.(result.data);
     });
 
+  const onSaved = ({ versionId }: { versionId: string }) => {
+    setEditing(null);
+    if (versionId !== current.id) router.replace(`${t.basePath}?versi=${versionId}`);
+  };
+
   const rows = (parentId: string, depth: number): React.ReactNode =>
     (children.get(parentId) ?? [])
       .filter((n) => !visible || visible.has(n.id))
@@ -145,18 +160,20 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
               </td>
               <td className="hidden py-2 pr-3 text-[11px] text-muted-foreground sm:table-cell">L{n.level}</td>
               <td className="py-2 pr-3 text-right text-xs text-muted-foreground tabular-nums">{n.used || "—"}</td>
-              <td className="py-1.5 pr-2">
-                <div className="flex justify-end gap-0.5 opacity-60 transition-opacity group-hover/row:opacity-100 pointer-coarse:opacity-100">
-                  <Button variant="ghost" size="icon-xs" aria-label={`Ubah ${n.code}`} onClick={() => setEditing({ mode: "edit", node: n })}>
-                    <Icon icon={PencilEdit02Icon} size={13} />
-                  </Button>
-                  {draft && n.level < 5 && (
-                    <Button variant="ghost" size="icon-xs" aria-label={`Tambah turunan ${n.code}`} onClick={() => setEditing({ mode: "add", parent: n })}>
-                      <Icon icon={Add01Icon} size={13} />
+              {canEdit && (
+                <td className="py-1.5 pr-2">
+                  <div className="flex justify-end gap-0.5 opacity-60 transition-opacity group-hover/row:opacity-100 pointer-coarse:opacity-100">
+                    <Button variant="ghost" size="icon-xs" aria-label={`Ubah ${n.code}`} onClick={() => setEditing({ mode: "edit", node: n })}>
+                      <Icon icon={PencilEdit02Icon} size={13} />
                     </Button>
-                  )}
-                </div>
-              </td>
+                    {canManageNodes && n.level < 5 && (
+                      <Button variant="ghost" size="icon-xs" aria-label={`Tambah turunan ${n.code}`} onClick={() => setEditing({ mode: "add", parent: n })}>
+                        <Icon icon={Add01Icon} size={13} />
+                      </Button>
+                    )}
+                  </div>
+                </td>
+              )}
             </tr>
             {isOpen && rows(n.id, depth + 1)}
           </Fragment>
@@ -208,6 +225,16 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
           <Banner variant="warning" label="Draf" dismissible={false}>
             Ubah kode, nama, induk, atau tandai {t.ref} tidak berlaku di sini. Setelah diterbitkan, pakai versi ini untuk periode di <b>Periode Arsitektur</b>: {t.ref} setiap {t.unit} dipetakan otomatis.
           </Banner>
+        ) : activePeriod ? (
+          <Banner variant="info" label="Edit langsung" dismissible={false}>
+            Perubahan berlaku untuk periode aktif {activePeriod}.
+          </Banner>
+        ) : editsActivePeriod ? (
+          <Banner variant="info" label="Terbit" dismissible={false}>
+            {hasActiveVersion
+              ? "Pilih versi yang dipakai periode aktif untuk mengedit langsung."
+              : <>Tetapkan versi untuk periode aktif di <b>Periode Arsitektur</b> untuk mengedit langsung.</>}
+          </Banner>
         ) : (
           <Banner variant="info" label="Terbit" dismissible={false}>
             Versi terbit hanya bisa dikoreksi namanya agar periode {current.periods.join(", ") || "yang memakainya"} tetap konsisten. Untuk mengubah kode, induk, atau status, buat versi baru.
@@ -223,7 +250,7 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
               </InputGroupAddon>
               <InputGroupInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari kode atau nama" aria-label={`Cari ${t.ref}`} />
             </InputGroup>
-            {draft && (
+            {canManageNodes && (
               <Button variant="outline" size="sm" onClick={() => setEditing({ mode: "add", parent: null })}>
                 <Icon icon={Add01Icon} size={14} />
                 {t.root}
@@ -237,8 +264,8 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
                   <tr className="border-b">
                     <th className="py-2 pl-2 font-semibold">Kode & nama</th>
                     <th className="hidden py-2 font-semibold sm:table-cell">Level</th>
-                    <th className="py-2 pr-3 text-right font-semibold">{t.Unit}</th>
-                    <th className="w-16"><span className="sr-only">Aksi</span></th>
+                    <th className="py-2 pr-3 text-right font-semibold">{kind === "rab" ? "Dipakai" : t.Unit}</th>
+                    {canEdit && <th className="w-16"><span className="sr-only">Aksi</span></th>}
                   </tr>
                 </thead>
                 <tbody ref={body}>{rows(ROOT, 0)}</tbody>
@@ -273,22 +300,23 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
         </CardContent>
       </Card>
 
-      {editing && (
+      {editing && canEdit && (
         <NodeDialog
           editing={editing}
           draft={draft}
+          canManageNodes={canManageNodes}
           nodes={nodes}
           text={t}
           pending={pending}
           onClose={() => setEditing(null)}
           onSave={(values) =>
             editing.mode === "edit"
-              ? act(() => updateRefNode(kind, editing.node.id, values), `${t.ref} diperbarui`, () => setEditing(null))
-              : act(() => addRefNode(kind, current.id, editing.parent?.id ?? null, values.code!, values.name!), `${t.ref} ditambahkan`, () => setEditing(null))
+              ? act(() => updateRefNode(kind, editing.node.id, values, activePeriod), `${t.ref} diperbarui`, onSaved)
+              : act(() => addRefNode(kind, current.id, editing.parent?.id ?? null, values.code!, values.name!, activePeriod), `${t.ref} ditambahkan`, onSaved)
           }
           onDelete={(node) => act(() => deleteRefNode(kind, node.id), `${node.code} dihapus`, () => setEditing(null))}
           onStatus={(node) =>
-            act(() => setRefNodeStatus(kind, node.id, node.status === "tidak_berlaku" ? "berlaku" : "tidak_berlaku"), node.status === "tidak_berlaku" ? `${t.ref} diberlakukan lagi` : `${t.ref} ditandai tidak berlaku`, () => setEditing(null))
+            act(() => setRefNodeStatus(kind, node.id, node.status === "tidak_berlaku" ? "berlaku" : "tidak_berlaku", activePeriod), node.status === "tidak_berlaku" ? `${t.ref} diberlakukan lagi` : `${t.ref} ditandai tidak berlaku`, onSaved)
           }
         />
       )}
@@ -313,7 +341,9 @@ export function RefManager({ kind, versions, current, nodes, changes }: { kind: 
             <DialogTitle>{confirm === "publish" ? `Terbitkan “${current.name}”?` : `Hapus draf “${current.name}”?`}</DialogTitle>
             <DialogDescription>
               {confirm === "publish"
-                ? "Setelah terbit, kode dan induk tidak bisa diubah lagi. Versi lalu bisa dipakai periode di halaman Periode Arsitektur."
+                ? editsActivePeriod
+                  ? "Versi terbit tersedia di Periode Arsitektur. Edit langsung tersedia saat versi dipakai periode aktif."
+                  : "Setelah terbit, kode dan induk tidak bisa diubah lagi. Versi lalu bisa dipakai periode di halaman Periode Arsitektur."
                 : `Seluruh ${t.ref} di draf ini dihapus. Tindakan ini tidak bisa dibatalkan.`}
             </DialogDescription>
           </DialogHeader>
@@ -359,6 +389,8 @@ function describe(c: RefChange, t: KindText) {
       return String(a?.kode ?? "");
     case "pakai_periode":
       return `Periode ${a?.periode}: ${a?.[t.unit]} ${t.unit}, ${a?.perlu_pemetaan} perlu pemetaan ulang`;
+    case "revisi_periode":
+      return `Dibuat untuk periode ${a?.periode}`;
     default:
       return a?.nama ? String(a.nama) : "";
   }
@@ -367,6 +399,7 @@ function describe(c: RefChange, t: KindText) {
 function NodeDialog({
   editing,
   draft,
+  canManageNodes,
   nodes,
   text: t,
   pending,
@@ -377,6 +410,7 @@ function NodeDialog({
 }: {
   editing: NonNullable<Editing>;
   draft: boolean;
+  canManageNodes: boolean;
   nodes: ManagedNode[];
   text: KindText;
   pending: boolean;
@@ -408,14 +442,18 @@ function NodeDialog({
     return nodes.filter((n) => !blocked.has(n.id) && n.level < 5);
   }, [node, nodes]);
 
-  const nameOnly = !!node && !draft;
+  const nameOnly = !!node && !canManageNodes;
   // Hanya node baru di draf (tanpa asal versi lain, tanpa turunan, belum dipakai) yang boleh dihapus.
   const deletable = !!node && draft && !node.originCode && node.used === 0 && !nodes.some((n) => n.parentId === node.id);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const save = () =>
     onSave(
       node
-        ? { name, ...(!nameOnly && { code, parentId: parentId === ROOT ? null : parentId }) }
+        ? {
+            ...(name !== node.name && { name }),
+            ...(!nameOnly && code !== node.code && { code }),
+            ...(!nameOnly && parentId !== (node.parentId ?? ROOT) && { parentId: parentId === ROOT ? null : parentId }),
+          }
         : { code, name },
     );
 
@@ -425,7 +463,10 @@ function NodeDialog({
         <DialogHeader>
           <DialogTitle>{node ? `Ubah ${node.code}` : parent ? `Tambah turunan ${parent.code}` : t.rootTitle}</DialogTitle>
           <DialogDescription>
-            {nameOnly ? "Versi terbit: hanya koreksi nama. Buat versi baru untuk mengubah kode atau induk." : `${t.Unit} yang memakai ${t.ref} ini tetap tertaut; namanya ikut berubah di versi ini.`}
+            {nameOnly
+              ? "Versi terbit: hanya koreksi nama. Buat versi baru untuk mengubah kode atau induk."
+              : draft ? "Kode dan induk menentukan posisi entri di pohon referensi."
+                : "Perubahan langsung berlaku pada periode aktif."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
@@ -453,12 +494,15 @@ function NodeDialog({
                   ))}
                 </SelectContent>
               </Select>
-              <FieldDescription>Memindah induk mengubah level {t.ref} ini dan turunannya. {node.used > 0 && `Dipakai ${node.used} ${t.unit}.`}</FieldDescription>
+              <FieldDescription>
+                Memindah induk mengubah level {t.ref} ini dan turunannya.
+                {node.used > 0 && ` Dipakai ${node.used} ${t.ref === "RAB" ? "isian Proses Bisnis atau Layanan" : t.unit}.`}
+              </FieldDescription>
             </Field>
           )}
         </div>
         <DialogFooter className="sm:justify-between">
-          {node && draft ? (
+          {node && canManageNodes ? (
             <div className="flex gap-1">
               <Button variant="ghost" onClick={() => onStatus(node)} disabled={pending}>
                 {node.status === "tidak_berlaku" ? "Berlakukan lagi" : "Tandai tidak berlaku"}

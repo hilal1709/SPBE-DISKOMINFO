@@ -1,6 +1,7 @@
 import { cached, TAGS } from "@/lib/cache";
 import { getDb } from "@/lib/db";
 import { inheritOpd } from "@/lib/opd/repo";
+import { lockPeriodReferences } from "@/lib/reference/period-lock";
 import { sampleActivePeriod, samplePeriods, type PeriodOptions } from "./reference";
 import { copyPeriod } from "./copy-period";
 
@@ -131,12 +132,13 @@ export async function createPeriod(start: number, end: number, importFrom?: { pe
   const overlap = await db().query("select name from architecture_periods where start_year <= $2 and end_year >= $1", [start, end]);
   if (overlap.rows.length) throw new Error(`Bertumpang tindih dengan periode ${overlap.rows.map((r) => r.name).join(", ")}.`);
   const name = `${start}–${end}`;
-  // Periode baru memakai versi RAB, RAL, RAD, RAA, dan RAI terbit terbaru.
+  // Periode kosong memakai versi terbit umum terbaru; salinan mewarisi versi periode sumber.
   let id = "";
   let copied = 0;
   const client = await db().connect();
   try {
     await client.query("begin");
+    await lockPeriodReferences(client);
     if (importFrom) {
       const source = await client.query("select id from architecture_periods where id = $1 and end_year < $2", [importFrom.periodId, start]);
       if (!source.rowCount) throw new Error("Periode sumber harus ada dan berakhir sebelum periode baru.");
@@ -144,11 +146,11 @@ export async function createPeriod(start: number, end: number, importFrom?: { pe
     const { rows } = await client.query(
       `insert into architecture_periods (name, start_year, end_year, is_active, rab_version_id, ral_version_id, rad_version_id, raa_version_id, rai_version_id)
      values ($1, $2, $3, false,
-       coalesce((select rab_version_id from architecture_periods where id = $4), (select id from rab_versions where status = 'published' order by published_at desc nulls last limit 1)),
+       coalesce((select rab_version_id from architecture_periods where id = $4), (select id from rab_versions where status = 'published' and not is_period_revision order by published_at desc nulls last limit 1)),
        coalesce((select ral_version_id from architecture_periods where id = $4), (select id from ral_versions where status = 'published' order by published_at desc nulls last limit 1)),
        coalesce((select rad_version_id from architecture_periods where id = $4), (select id from rad_versions where status = 'published' order by published_at desc nulls last limit 1)),
        coalesce((select raa_version_id from architecture_periods where id = $4), (select id from raa_versions where status = 'published' order by published_at desc nulls last limit 1)),
-       coalesce((select rai_version_id from architecture_periods where id = $4), (select id from rai_versions where status = 'published' order by published_at desc nulls last limit 1))) returning id`,
+       coalesce((select rai_version_id from architecture_periods where id = $4), (select id from rai_versions where status = 'published' and not is_period_revision order by published_at desc nulls last limit 1))) returning id`,
       [name, start, end, importFrom?.periodId ?? null],
     );
     id = rows[0].id;
@@ -170,6 +172,8 @@ export async function setActivePeriod(id: string) {
   const client = await db().connect();
   try {
     await client.query("begin");
+    await lockPeriodReferences(client);
+    await client.query("select id from architecture_periods order by id for update");
     const { rowCount } = await client.query("update architecture_periods set is_active = (id = $1)", [id]);
     if (!rowCount) throw new Error("Periode tidak ditemukan.");
     await client.query("commit");

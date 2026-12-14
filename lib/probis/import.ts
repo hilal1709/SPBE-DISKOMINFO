@@ -171,7 +171,8 @@ export function validateRows(
     const deepIssue = (value: string | null, parent: string | null, level: number) => {
       if (!value) return;
       const known = rab.byCode.get(value);
-      if ((known && known.parent !== parent) || (!known && rab.children(parent).length)) issues.push({ level: "error", message: `RAB Level ${level} bukan turunan ${parent ?? "level di atasnya"}` });
+      if (known && !rab.active(known)) issues.push({ level: "error", message: `RAB Level ${level} “${value}” sudah tidak berlaku` });
+      else if ((known && (known.level !== level || known.parent !== parent)) || (!known && rab.children(parent).length)) issues.push({ level: "error", message: `RAB Level ${level} bukan turunan ${parent ?? "level di atasnya"}` });
     };
     deepIssue(next.rabL4, next.rab3, 4);
     deepIssue(next.rabL5, rab.byCode.get(next.rabL4 ?? "")?.level === 4 ? next.rabL4 : null, 5);
