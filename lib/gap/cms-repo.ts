@@ -2,7 +2,7 @@ import { usedCodesSql } from "@/lib/cms/codes";
 import type { PoolClient } from "pg";
 import type { Actor } from "@/lib/access";
 import { getDb } from "@/lib/db";
-import { insertRencana } from "@/lib/peta-rencana/cms-repo";
+import { insertRencana, insertRencanaMany } from "@/lib/peta-rencana/cms-repo";
 import { muatanConfig, type DefaultMuatan } from "@/lib/peta-rencana/muatan";
 import type { RencanaValues } from "@/lib/peta-rencana/schema";
 import type { GapRecord } from "@/lib/types";
@@ -253,7 +253,7 @@ export function importGapsToRoadmap(period: string, ids: string[] | null, actor:
     const pid = await periodId(client, period);
     const { rows } = await client.query(
       `select g.id, g.code, g.domain, g.rule, g.subject_code, g.sasaran, g.rekomendasi, g.target, g.priority,
-              ap.start_year, o.code as opd_code, op.active as opd_period_active
+              ap.start_year, o.id as opd_id, o.code as opd_code
        from gap_analyses g
        join architecture_periods ap on ap.id = g.period_id
        join opd o on o.id = g.opd_id
@@ -266,25 +266,17 @@ export function importGapsToRoadmap(period: string, ids: string[] | null, actor:
        order by g.code for update of g`,
       [pid, ids],
     );
-    let imported = 0;
-    let duplicates = 0;
-    for (const row of rows) {
-      const prior = await client.query(
-        "select 1 from roadmap_items where period_id = $1 and source = 'gap' and source_ref = $2 limit 1",
-        [pid, row.code],
-      );
-      if (prior.rowCount) {
-        duplicates++;
-        await client.query(
-          "update gap_analyses set status='diusulkan', roadmap_item_id=(select id from roadmap_items where period_id=$2 and source='gap' and source_ref=$3 order by created_at limit 1), updated_by=$4, updated_at=now() where id=$1",
-          [row.id, pid, row.code, actor.id],
-        );
-        continue;
-      }
+    // Semua dikerjakan massal: jumlah query tetap, berapa pun temuannya.
+    const prior = await client.query(
+      "select distinct on (source_ref) source_ref, id from roadmap_items where period_id = $1 and source = 'gap' and source_ref = any($2) order by source_ref, created_at",
+      [pid, rows.map((row) => row.code)],
+    );
+    const existing = new Map(prior.rows.map((r) => [r.source_ref as string, r.id as string]));
+    const fresh = rows.filter((row) => !existing.has(row.code) && muatanConfig[row.domain as DefaultMuatan]);
+    const values = fresh.map((row) => {
       const muatan = row.domain as DefaultMuatan;
-      if (!muatanConfig[muatan]) continue;
       const subjectDomain = row.rule ? ruleConfig[row.rule as GapRule]?.subjectDomain : undefined;
-      const values: RencanaValues = {
+      const value: RencanaValues = {
         opd: row.opd_code as string,
         period,
         year: Number(row.start_year),
@@ -303,13 +295,21 @@ export function importGapsToRoadmap(period: string, ids: string[] | null, actor:
         sourceRef: row.code as string,
         tautan: subjectDomain && row.subject_code ? [{ domain: subjectDomain, code: row.subject_code as string }] : [],
       };
-      const roadmapId = await insertRencana(client, values, actor);
+      return { ...value, opdId: row.opd_id as string, periodId: pid };
+    });
+    const created = await insertRencanaMany(client, values, actor);
+    const linked = [
+      ...fresh.map((row, i) => [row.id as string, created[i]!]),
+      ...rows.filter((row) => existing.has(row.code)).map((row) => [row.id as string, existing.get(row.code)!]),
+    ];
+    if (linked.length)
       await client.query(
-        "update gap_analyses set status='diusulkan', roadmap_item_id=$2, updated_by=$3, updated_at=now() where id=$1",
-        [row.id, roadmapId, actor.id],
+        `update gap_analyses g set status = 'diusulkan', roadmap_item_id = v.item, updated_by = $3, updated_at = now()
+         from unnest($1::uuid[], $2::uuid[]) as v(id, item) where g.id = v.id`,
+        [linked.map(([id]) => id), linked.map(([, item]) => item), actor.id],
       );
-      imported++;
-    }
+    const imported = created.length;
+    const duplicates = linked.length - imported;
     const eligible = rows.length;
     return { imported, duplicates, skipped: Math.max(0, (ids?.length ?? eligible) - imported - duplicates), eligible };
   });
