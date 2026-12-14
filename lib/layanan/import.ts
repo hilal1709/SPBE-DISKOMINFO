@@ -201,8 +201,9 @@ export function validateRows(
     deepIssue(next.ralL4, next.ral3, 4);
     deepIssue(next.ralL5, ral.byCode.get(next.ralL4 ?? "")?.level === 4 ? next.ralL4 : null, 5);
 
-    if (row.rab2 && rab.byCode.get(row.rab2)?.level !== 2) {
-      issues.push({ level: "warning", message: `Urusan “${row.rab2}” tidak dikenal, dikosongkan` });
+    const urusan = row.rab2 ? rab.byCode.get(row.rab2) : undefined;
+    if (row.rab2 && (urusan?.level !== 2 || !rab.active(urusan))) {
+      issues.push({ level: "warning", message: `Urusan “${row.rab2}” tidak tersedia, dikosongkan` });
       next.rab2 = null;
     }
 

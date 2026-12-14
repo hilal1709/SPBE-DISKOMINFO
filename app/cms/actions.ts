@@ -386,6 +386,7 @@ async function refAdmin(kind: RefKind) {
 
 const versionName = z.string("Data tidak valid.").trim().min(3, "Nama versi minimal 3 karakter.").max(120, "Nama versi maksimal 120 karakter.");
 const nodePatch = z.object({ code: refCode.optional(), name: refName.optional(), parentId: idSchema.nullable().optional() }).strict();
+const referencePeriod = z.string().trim().min(1).max(100).optional();
 
 const run = async <T,>(kind: RefKind, task: (ref: VersionedRef, actor: Awaited<ReturnType<typeof refAdmin>>) => Promise<T>): Promise<ActionResult<T>> => {
   try {
@@ -403,22 +404,22 @@ export async function createRefVersion(kind: RefKind, fromId: string, name: stri
   return run(kind, (ref, actor) => ref.createVersion(arg(idSchema, fromId), arg(versionName, name), note == null ? null : arg(noteSchema, note), actor));
 }
 
-export async function updateRefNode(kind: RefKind, id: string, patch: { code?: string; name?: string; parentId?: string | null }) {
-  return run(kind, (ref, actor) => ref.updateNode(arg(idSchema, id), arg(nodePatch, patch), actor));
+export async function updateRefNode(kind: RefKind, id: string, patch: { code?: string; name?: string; parentId?: string | null }, period?: string) {
+  return run(kind, (ref, actor) => ref.updateNode(arg(idSchema, id), arg(nodePatch, patch), actor, arg(referencePeriod, period)));
 }
 
-export async function addRefNode(kind: RefKind, versionId: string, parentId: string | null, code: string, name: string) {
-  return run(kind, (ref, actor) => ref.addNode(arg(idSchema, versionId), arg(idSchema.nullable(), parentId), arg(refCode, code), arg(refName, name), actor));
+export async function addRefNode(kind: RefKind, versionId: string, parentId: string | null, code: string, name: string, period?: string) {
+  return run(kind, (ref, actor) => ref.addNode(arg(idSchema, versionId), arg(idSchema.nullable(), parentId), arg(refCode, code), arg(refName, name), actor, arg(referencePeriod, period)));
 }
 
 export async function deleteRefNode(kind: RefKind, id: string) {
   return run(kind, (ref, actor) => ref.deleteNode(arg(idSchema, id), actor));
 }
 
-export async function setRefNodeStatus(kind: RefKind, id: string, status: RabStatus) {
+export async function setRefNodeStatus(kind: RefKind, id: string, status: RabStatus, period?: string) {
   return run(kind, (ref, actor) => {
     if (status !== "berlaku" && status !== "tidak_berlaku") throw new Error("Status referensi tidak valid.");
-    return ref.setNodeStatus(arg(idSchema, id), status, actor);
+    return ref.setNodeStatus(arg(idSchema, id), status, actor, arg(referencePeriod, period));
   });
 }
 

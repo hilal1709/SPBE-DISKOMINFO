@@ -32,7 +32,9 @@ export function makeProbisInput(rab: RabIndex) {
       const check = (value: string | null, parent: string | null, path: "rabL4" | "rabL5", level: number) => {
         if (!value) return;
         const known = rab.byCode.get(value);
-        if ((known && known.parent !== parent) || (!known && rab.children(parent).length)) {
+        if (known && !rab.active(known)) {
+          ctx.addIssue({ code: "custom", path: [path], message: `RAB Level ${level} ini sudah tidak berlaku` });
+        } else if ((known && (known.level !== level || known.parent !== parent)) || (!known && rab.children(parent).length)) {
           ctx.addIssue({ code: "custom", path: [path], message: `Pilih RAB Level ${level} di bawah ${parent || "level di atasnya"}` });
         }
       };

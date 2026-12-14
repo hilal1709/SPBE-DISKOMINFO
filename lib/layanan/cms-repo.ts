@@ -8,6 +8,7 @@ import type { LayananRecord, ProbisReview, SubmissionStatus } from "@/lib/types"
 import type { LayananValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
 import { importBatch, type ImportBatch } from "@/lib/cms/batch";
+import { lockRecordPeriods } from "@/lib/reference/period-lock";
 
 /** Akses data CMS Domain Layanan (server saja). Pola sama dengan lib/probis/repo.ts. */
 
@@ -147,6 +148,7 @@ export async function probisOptions(opd: string, period: string) {
 }
 
 async function ids(client: PoolClient, v: Pick<LayananValues, "opd" | "period" | "ral3" | "rab2" | "probis">, batch?: ImportBatch) {
+  if (!batch) await lockRecordPeriods(client, [v.period]);
   const read = batch?.lookup ?? ((sql: string, params: unknown[]) => client.query(sql, params));
   const { rows } = await read(
     `select (select id from opd where code = $1) as opd_id,
@@ -154,14 +156,14 @@ async function ids(client: PoolClient, v: Pick<LayananValues, "opd" | "period" |
             (select r.id from ral_references r join architecture_periods ap on ap.ral_version_id = r.version_id
               where ap.name = $2 and r.code = $3 and r.level = 3) as ral_id,
             (select r.id from rab_references r join architecture_periods ap on ap.rab_version_id = r.version_id
-              where ap.name = $2 and r.code = $4 and r.level = 2) as rab_id`,
+              where ap.name = $2 and r.code = $4 and r.level = 2 and r.status = 'berlaku') as rab_id`,
     [v.opd, v.period, v.ral3, v.rab2],
   );
   const found = rows[0];
   if (!found.opd_id) throw new Error("Perangkat Daerah tidak ditemukan.");
   if (!found.period_id) throw new Error(`Periode “${v.period}” belum terdaftar. Tambahkan di Pengaturan › Periode Arsitektur.`);
   if (!found.ral_id) throw new Error(`RAL Level 3 ${v.ral3} tidak ada di versi RAL periode ${v.period}.`);
-  if (v.rab2 && !found.rab_id) throw new Error(`Urusan ${v.rab2} tidak ada di versi RAB periode ${v.period}.`);
+  if (v.rab2 && !found.rab_id) throw new Error(`Urusan ${v.rab2} tidak tersedia untuk periode ${v.period}.`);
   // Proses bisnis yang dilayani harus berada di periode yang sama.
   const probis = v.probis.length
     ? (await read("select id, code from process_businesses where period_id = $1 and code = any($2)", [found.period_id, v.probis])).rows
@@ -270,6 +272,7 @@ export function transition(id: string, from: SubmissionStatus, to: SubmissionSta
 export function importRows(rows: (LayananValues & { code?: string | null })[], actor: Actor, status: SubmissionStatus, update: boolean) {
   importStatus(status);
   return tx(async (client) => {
+    await lockRecordPeriods(client, rows.map((row) => row.period));
     let created = 0,
       updated = 0,
       skipped = 0;

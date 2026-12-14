@@ -9,6 +9,7 @@ export const rab = makeVersionedRef({
   versionTable: "rab_versions",
   changeTable: "rab_changes",
   periodColumn: "rab_version_id",
+  activePeriodEdits: { secondaryUsage: { table: "services", column: "rab_id", level: 2 } },
   sampleSet: sampleRabSet,
   usage: { table: "process_businesses", col: "rab", unit: "probis" },
 });

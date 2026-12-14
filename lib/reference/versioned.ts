@@ -3,11 +3,11 @@ import type { Actor } from "@/lib/permissions";
 import { cached, TAGS } from "@/lib/cache";
 import { getDb } from "@/lib/db";
 import { makeRabIndex, type RabIndex, type RabLevel, type RabNode, type RabSet, type RabStatus } from "@/lib/probis/rab-index";
+import { lockPeriodReferences } from "./period-lock";
 
 /**
  * Referensi berversi (server saja) — dipakai RAB (proses bisnis), RAL (layanan), RAD (data), RAA (aplikasi), dan RAI (infrastruktur).
- * Tiap periode arsitektur memakai satu versi; perubahan nama, kode, induk, atau status dilakukan pada versi
- * draf lalu diterbitkan, sehingga periode lama tidak ikut berubah.
+ * Tiap periode memakai satu versi. Revisi langsung RAB/RAI memakai versi khusus periode aktif.
  */
 
 export type RefKind = "rab" | "ral" | "rad" | "raa" | "rai";
@@ -23,6 +23,7 @@ type Config = {
   /** Kolom versi di architecture_periods. */
   periodColumn: string;
   sampleSet: RabSet;
+  activePeriodEdits?: { secondaryUsage?: { table: string; column: string; level: number } };
   /**
    * Tabel pemakai referensi. Kolomnya mengikuti pola `<col>_id` (L3), `<col>4_id`, `<col>5_id`,
    * `<col>_l4`, `<col>_l5` (teks bebas L4/L5), dan `<col>_review` (perlu pemetaan ulang).
@@ -83,6 +84,11 @@ export function refResolver(set: RabSet) {
 export function makeVersionedRef(cfg: Config) {
   const { label: L, refTable: R, versionTable: V, changeTable: C, periodColumn: P } = cfg;
   const U = cfg.usage;
+  const secondary = cfg.activePeriodEdits?.secondaryUsage;
+  const referenceUsers = [
+    { table: U.table, columns: [`${U.col}_id`, `${U.col}4_id`, `${U.col}5_id`] },
+    ...(secondary ? [{ table: secondary.table, columns: [secondary.column] }] : []),
+  ];
   const leafLevels = cfg.leafLevels ?? [3];
   const CODE = new RegExp(`^${L}(\\.\\d{2}){1,5}$`);
   const usedBy = (alias: string) => `${alias}.${U.col}_id = r.id or ${alias}.${U.col}4_id = r.id or ${alias}.${U.col}5_id = r.id`;
@@ -140,7 +146,7 @@ export function makeVersionedRef(cfg: Config) {
     const { rows } = await db().query(
       `with usage as (
          select ref, count(*)::int as n from (
-           select ${U.col}_id as ref from ${U.table} union all select ${U.col}4_id from ${U.table} union all select ${U.col}5_id from ${U.table}
+           ${referenceUsers.flatMap(({ table, columns }) => columns.map((column) => `select ${column} as ref from ${table}`)).join(" union all ")}
          ) u where ref is not null group by ref)
        select r.id, r.code, r.name, r.level, r.status, r.parent_id, p.code as parent, o.code as origin_code, coalesce(usage.n, 0) as used
        from ${R} r
@@ -179,10 +185,20 @@ export function makeVersionedRef(cfg: Config) {
     ]);
   }
 
-  async function versionOf(client: PoolClient, versionId: string) {
-    const { rows } = await client.query(`select id, name, status from ${V} where id = $1`, [versionId]);
+  async function versionOf(client: PoolClient, versionId: string, lock = false) {
+    const { rows } = await client.query(`select id, name, status from ${V} where id = $1${lock ? " for update" : ""}`, [versionId]);
     if (!rows[0]) throw new Error(`Versi ${L} tidak ditemukan.`);
     return rows[0] as { id: string; name: string; status: "draft" | "published" };
+  }
+
+  async function copyNodes(client: PoolClient, fromId: string, toId: string) {
+    await client.query(`insert into ${R} (code, name, level, status, version_id, origin_id) select code, name, level, status, $1, id from ${R} where version_id = $2`, [toId, fromId]);
+    await client.query(
+      `update ${R} c set parent_id = np.id
+       from ${R} o join ${R} np on np.origin_id = o.parent_id and np.version_id = $1
+       where c.version_id = $1 and o.version_id = $2 and c.origin_id = o.id`,
+      [toId, fromId],
+    );
   }
 
   /** Salin seluruh pohon versi sumber menjadi versi draf baru; tiap node mencatat asalnya (origin_id). */
@@ -190,19 +206,13 @@ export function makeVersionedRef(cfg: Config) {
     return tx(async (client) => {
       const clean = name.trim();
       if (clean.length < 3) throw new Error("Nama versi minimal 3 karakter.");
-      await versionOf(client, fromId);
+      await versionOf(client, fromId, true);
       const { rows } = await client.query(`insert into ${V} (name, note, status, based_on) values ($1, $2, 'draft', $3) returning id`, [clean, note?.trim() || null, fromId]).catch((error) => {
         if (error.code === "23505") throw new Error(`Nama versi “${clean}” sudah dipakai.`);
         throw error;
       });
       const id = rows[0].id as string;
-      await client.query(`insert into ${R} (code, name, level, status, version_id, origin_id) select code, name, level, status, $1, id from ${R} where version_id = $2`, [id, fromId]);
-      await client.query(
-        `update ${R} c set parent_id = np.id
-         from ${R} o join ${R} np on np.origin_id = o.parent_id and np.version_id = $1
-         where c.version_id = $1 and c.origin_id = o.id`,
-        [id],
-      );
+      await copyNodes(client, fromId, id);
       await log(client, id, null, "buat_versi", null, { dari: fromId, nama: clean }, actor);
       return id;
     });
@@ -210,12 +220,108 @@ export function makeVersionedRef(cfg: Config) {
 
   async function nodeOf(client: PoolClient, id: string) {
     const { rows } = await client.query(
-      `select r.id, r.code, r.name, r.level, r.status, r.parent_id, r.version_id, v.status as version_status, p.code as parent_code
-       from ${R} r join ${V} v on v.id = r.version_id left join ${R} p on p.id = r.parent_id where r.id = $1`,
+      `select r.id, r.code, r.name, r.level, r.status, r.parent_id, r.version_id, p.code as parent_code
+       from ${R} r left join ${R} p on p.id = r.parent_id where r.id = $1`,
       [id],
     );
     if (!rows[0]) throw new Error(`Node ${L} tidak ditemukan.`);
-    return rows[0] as { id: string; code: string; name: string; level: number; status: RabStatus; parent_id: string | null; version_id: string; version_status: string; parent_code: string | null };
+    return rows[0] as { id: string; code: string; name: string; level: number; status: RabStatus; parent_id: string | null; version_id: string; parent_code: string | null };
+  }
+
+  async function editContext(client: PoolClient, versionId: string, expectedPeriod?: string) {
+    if (cfg.activePeriodEdits) await lockPeriodReferences(client);
+    const version = await versionOf(client, versionId, true);
+    if (!cfg.activePeriodEdits || version.status === "draft") return { version, period: null };
+
+    const { rows: [period] } = await client.query<{ id: string; name: string; version_id: string | null }>(
+      `select id, name, ${P} as version_id from architecture_periods
+       where is_active order by start_year desc limit 1 for update`,
+    );
+    if (!period || period.version_id !== versionId || period.name !== expectedPeriod) {
+      throw new Error(`Edit langsung hanya tersedia pada versi ${L} periode aktif. Muat ulang halaman.`);
+    }
+    return { version, period };
+  }
+
+  async function periodRevision(client: PoolClient, version: { id: string; name: string }, period: { id: string; name: string }, actor: Actor) {
+    const outsideUsage = referenceUsers.map(({ table, columns }) =>
+      `exists (select 1 from ${table} u join ${R} n on n.id in (${columns.map((column) => `u.${column}`).join(", ")})
+               where n.version_id = $1 and u.period_id is distinct from $2)`,
+    );
+    const { rows: [{ reusable }] } = await client.query<{ reusable: boolean }>(
+      `select v.is_period_revision
+              and not exists (select 1 from architecture_periods where ${P} = $1 and id <> $2)
+              and not exists (select 1 from ${R} n join ${R} source on source.id = n.origin_id where source.version_id = $1)
+              and not (${outsideUsage.join(" or ")}) as reusable
+       from ${V} v where v.id = $1`,
+      [version.id, period.id],
+    );
+    if (reusable) return version.id;
+
+    let revision: { id: string; name: string } | undefined;
+    for (let n = 1; !revision; n++) {
+      const suffix = ` · ${period.name}${n > 1 ? ` (${n})` : ""}`;
+      const name = `${version.name.slice(0, 120 - suffix.length)}${suffix}`;
+      const { rows } = await client.query<{ id: string; name: string }>(
+        `insert into ${V} (name, note, status, based_on, published_at, is_period_revision)
+         select $2, note, 'published', id, now(), true from ${V} where id = $1
+         on conflict (name) do nothing returning id, name`,
+        [version.id, name],
+      );
+      revision = rows[0];
+    }
+
+    const { id, name } = revision;
+    await copyNodes(client, version.id, id);
+    for (const { table, columns } of referenceUsers) {
+      const sets = columns.map((column) =>
+        `${column} = coalesce((select n.id from ${R} n where n.version_id = $1 and n.origin_id = u.${column}), u.${column})`,
+      );
+      await client.query(
+        `update ${table} u set ${sets.join(", ")} where u.period_id = $2
+         and exists (select 1 from ${R} n where n.version_id = $1 and n.origin_id in (${columns.map((column) => `u.${column}`).join(", ")}))`,
+        [id, period.id],
+      );
+    }
+    await client.query(`update architecture_periods set ${P} = $2 where id = $1`, [period.id, id]);
+    await log(client, id, null, "revisi_periode", null, { dari: version.id, nama: name, periode: period.name }, actor);
+    return id;
+  }
+
+  async function copiedNodeId(client: PoolClient, versionId: string, originalId: string): Promise<string> {
+    const { rows: [node] } = await client.query<{ id: string }>(
+      `select id from ${R} where version_id = $1 and origin_id = $2`,
+      [versionId, originalId],
+    );
+    if (!node) throw new Error("Induk dan entri harus berada di versi yang sama.");
+    return node.id;
+  }
+
+  /** Validasi posisi entri yang ditautkan setelah hierarki berubah, sebelum transaksi disimpan. */
+  async function assertLinkedHierarchy(client: PoolClient, periodId: string, affected: string[]) {
+    const c = U.col;
+    const { rows } = await client.query(
+      `select 1 from ${U.table} u
+       left join ${R} main on main.id = u.${c}_id
+       left join ${R} l4 on l4.id = u.${c}4_id
+       left join ${R} l5 on l5.id = u.${c}5_id
+       where u.period_id = $1 and (
+         (main.id = any($2) and not (main.level = 3 or
+           (main.level = any($3) and not exists (select 1 from ${R} child where child.parent_id = main.id)))) or
+         (l4.id = any($2) and (l4.level <> 4 or l4.parent_id is distinct from main.id)) or
+         (l5.id = any($2) and (l5.level <> 5 or l5.parent_id is distinct from l4.id))
+       ) limit 1`,
+      [periodId, affected, leafLevels],
+    );
+    if (rows.length) throw new Error(`Perubahan hierarki membuat tautan ${U.unit} ke ${L} tidak valid.`);
+    if (secondary) {
+      const { rowCount } = await client.query(
+        `select 1 from ${secondary.table} u join ${R} n on n.id = u.${secondary.column}
+         where u.period_id = $1 and n.id = any($2) and n.level <> $3 limit 1`,
+        [periodId, affected, secondary.level],
+      );
+      if (rowCount) throw new Error(`Perubahan hierarki membuat tautan layanan ke ${L} tidak valid.`);
+    }
   }
 
   async function parentInfo(client: PoolClient, versionId: string, parentId: string | null) {
@@ -238,23 +344,33 @@ export function makeVersionedRef(cfg: Config) {
     if (rows.length) throw new Error(`Kode ${code} sudah dipakai di versi ini.`);
   }
 
-  /**
-   * Ubah node. Versi terbit hanya boleh koreksi nama; kode/induk diubah lewat versi draf baru.
-   * Memindah induk menggeser level node beserta turunannya (maksimal Level 5).
-   */
-  function updateNode(id: string, patch: { code?: string; name?: string; parentId?: string | null }, actor: Actor) {
+  /** Memindah induk menggeser level node beserta turunannya (maksimal Level 5). */
+  function updateNode(id: string, patch: { code?: string; name?: string; parentId?: string | null }, actor: Actor, expectedPeriod?: string) {
     return tx(async (client) => {
-      const node = await nodeOf(client, id);
-      const published = node.version_status === "published";
+      const { version, period } = await editContext(client, (await nodeOf(client, id)).version_id, expectedPeriod);
+      let node = await nodeOf(client, id);
       const name = patch.name?.trim();
       const code = patch.code?.trim().toUpperCase();
       const moving = patch.parentId !== undefined && patch.parentId !== node.parent_id;
-      if (published && ((code && code !== node.code) || moving)) {
+      const renaming = name !== undefined && name !== node.name;
+      const recoding = !!code && code !== node.code;
+      if (version.status === "published" && !period && (recoding || moving)) {
         throw new Error("Versi yang sudah terbit hanya boleh dikoreksi namanya. Buat versi baru untuk mengubah kode atau induk.");
+      }
+      if (!renaming && !recoding && !moving) return { versionId: version.id, warnings: codeWarnings(node.code, node.level, node.parent_code) };
+
+      let parentId = patch.parentId ?? null;
+      if (period) {
+        const revisionId = await periodRevision(client, version, period, actor);
+        if (revisionId !== version.id) {
+          id = await copiedNodeId(client, revisionId, id);
+          node = await nodeOf(client, id);
+          if (moving && parentId) parentId = await copiedNodeId(client, revisionId, parentId);
+        }
       }
       const warnings: string[] = [];
 
-      if (name !== undefined && name !== node.name) {
+      if (renaming) {
         if (name.length < 2) throw new Error(`Nama ${L} terlalu pendek.`);
         await client.query(`update ${R} set name = $2 where id = $1`, [id, name]);
         await log(client, node.version_id, id, "ubah_nama", { kode: node.code, nama: node.name }, { kode: node.code, nama: name }, actor);
@@ -263,56 +379,77 @@ export function makeVersionedRef(cfg: Config) {
       let level = node.level;
       let parentCode = node.parent_code;
       if (moving) {
-        const parentId = patch.parentId ?? null;
         if (parentId === id) throw new Error("Node tidak bisa menjadi induk dirinya sendiri.");
         const descendants = await client.query(`with recursive d(id) as (select id from ${R} where parent_id = $1 union select r.id from ${R} r join d on r.parent_id = d.id) select id from d`, [id]);
         if (parentId && descendants.rows.some((r) => r.id === parentId)) throw new Error("Induk baru tidak boleh turunan node ini.");
+        const descendantIds = descendants.rows.map((r) => r.id as string);
         const parent = await parentInfo(client, node.version_id, parentId);
         const delta = parent.level + 1 - node.level;
-        const deepest = await client.query(`select coalesce(max(level), 0) as m from ${R} where id = any($1)`, [descendants.rows.map((r) => r.id)]);
+        const deepest = await client.query(`select coalesce(max(level), 0) as m from ${R} where id = any($1)`, [descendantIds]);
         if (Math.max(node.level, deepest.rows[0].m) + delta > 5) throw new Error("Pemindahan membuat level melebihi Level 5.");
         await client.query(`update ${R} set parent_id = $2, level = level + $3 where id = $1`, [id, parentId, delta]);
-        if (delta) await client.query(`update ${R} set level = level + $2 where id = any($1)`, [descendants.rows.map((r) => r.id), delta]);
+        if (delta) await client.query(`update ${R} set level = level + $2 where id = any($1)`, [descendantIds, delta]);
+        if (period) {
+          const affected = [id, ...descendantIds];
+          if (parentId && parent.level === 2 && leafLevels.includes(2)) affected.push(parentId);
+          await assertLinkedHierarchy(client, period.id, affected);
+        }
         level = parent.level + 1;
         parentCode = parent.code;
         await log(client, node.version_id, id, "pindah_induk", { kode: node.code, induk: node.parent_code, level: node.level }, { kode: node.code, induk: parent.code, level }, actor);
       }
 
-      if (code && code !== node.code) {
+      if (recoding) {
         if (!CODE.test(code)) throw new Error(`Format kode harus seperti ${cfg.codeExample}.`);
         await assertUniqueCode(client, node.version_id, code, id);
         await client.query(`update ${R} set code = $2 where id = $1`, [id, code]);
+        if (period && (level === 4 || level === 5)) {
+          await client.query(
+            `update ${U.table} set ${U.col}_l${level} = $2 where ${U.col}${level}_id = $1 and period_id = $3`,
+            [id, code, period.id],
+          );
+        }
         await log(client, node.version_id, id, "ubah_kode", { kode: node.code }, { kode: code }, actor);
       }
       warnings.push(...codeWarnings(code ?? node.code, level, parentCode));
-      return { warnings };
+      return { versionId: node.version_id, warnings };
     });
   }
 
-  function addNode(versionId: string, parentId: string | null, code: string, name: string, actor: Actor) {
+  function addNode(versionId: string, parentId: string | null, code: string, name: string, actor: Actor, expectedPeriod?: string) {
     return tx(async (client) => {
-      const version = await versionOf(client, versionId);
-      if (version.status !== "draft") throw new Error(`Tambah ${L} hanya di versi draf.`);
+      const { version, period } = await editContext(client, versionId, expectedPeriod);
+      if (!period && version.status !== "draft") throw new Error(`Tambah ${L} hanya di versi draf.`);
       const clean = code.trim().toUpperCase();
       if (!CODE.test(clean)) throw new Error(`Format kode harus seperti ${cfg.codeExample}.`);
       if (name.trim().length < 2) throw new Error(`Nama ${L} terlalu pendek.`);
+      if (period) {
+        versionId = await periodRevision(client, version, period, actor);
+        if (versionId !== version.id && parentId) parentId = await copiedNodeId(client, versionId, parentId);
+      }
       const parent = await parentInfo(client, versionId, parentId);
       if (parent.level >= 5) throw new Error("Level 5 adalah level terdalam.");
       await assertUniqueCode(client, versionId, clean);
       const { rows } = await client.query(`insert into ${R} (code, name, level, parent_id, version_id) values ($1, $2, $3, $4, $5) returning id`, [clean, name.trim(), parent.level + 1, parentId, versionId]);
+      if (period && parentId && parent.level === 2 && leafLevels.includes(2)) {
+        await assertLinkedHierarchy(client, period.id, [parentId]);
+      }
       await log(client, versionId, rows[0].id, "tambah", null, { kode: clean, nama: name.trim(), induk: parent.code, level: parent.level + 1 }, actor);
-      return { id: rows[0].id as string, warnings: codeWarnings(clean, parent.level + 1, parent.code) };
+      return { id: rows[0].id as string, versionId, warnings: codeWarnings(clean, parent.level + 1, parent.code) };
     });
   }
 
-  /** Tandai berlaku / tidak berlaku (hanya di versi draf). Node tidak berlaku disembunyikan dari isian baru. */
-  function setNodeStatus(id: string, status: RabStatus, actor: Actor) {
+  function setNodeStatus(id: string, status: RabStatus, actor: Actor, expectedPeriod?: string) {
     return tx(async (client) => {
+      const { version, period } = await editContext(client, (await nodeOf(client, id)).version_id, expectedPeriod);
       const node = await nodeOf(client, id);
-      if (node.version_status !== "draft") throw new Error(`Status ${L} diubah lewat versi draf baru.`);
-      if (node.status === status) return;
+      if (!period && version.status !== "draft") throw new Error(`Status ${L} diubah lewat versi draf baru.`);
+      if (node.status === status) return { versionId: version.id };
+      const versionId = period ? await periodRevision(client, version, period, actor) : version.id;
+      if (versionId !== version.id) id = await copiedNodeId(client, versionId, id);
       await client.query(`update ${R} set status = $2 where id = $1`, [id, status]);
-      await log(client, node.version_id, id, status === "berlaku" ? "aktifkan" : "nonaktif", { kode: node.code, status: node.status }, { kode: node.code, status }, actor);
+      await log(client, versionId, id, status === "berlaku" ? "aktifkan" : "nonaktif", { kode: node.code, status: node.status }, { kode: node.code, status }, actor);
+      return { versionId };
     });
   }
 
@@ -323,7 +460,8 @@ export function makeVersionedRef(cfg: Config) {
   function deleteNode(id: string, actor: Actor) {
     return tx(async (client) => {
       const node = await nodeOf(client, id);
-      if (node.version_status !== "draft") throw new Error(`${L} hanya bisa dihapus di versi draf.`);
+      const version = await versionOf(client, node.version_id, true);
+      if (version.status !== "draft") throw new Error(`${L} hanya bisa dihapus di versi draf.`);
       const { rows } = await client.query(
         `select r.origin_id,
                 exists (select 1 from ${R} c where c.parent_id = r.id) as has_children,
@@ -344,7 +482,7 @@ export function makeVersionedRef(cfg: Config) {
   /** Terbitkan versi draf setelah memeriksa konsistensi hierarki. */
   function publishVersion(id: string, actor: Actor) {
     return tx(async (client) => {
-      const version = await versionOf(client, id);
+      const version = await versionOf(client, id, true);
       if (version.status !== "draft") throw new Error("Versi ini sudah terbit.");
       const broken = await client.query(
         `select r.code from ${R} r left join ${R} p on p.id = r.parent_id
@@ -362,7 +500,7 @@ export function makeVersionedRef(cfg: Config) {
 
   function deleteVersion(id: string) {
     return tx(async (client) => {
-      const version = await versionOf(client, id);
+      const version = await versionOf(client, id, true);
       if (version.status !== "draft") throw new Error("Hanya versi draf yang dapat dihapus.");
       const used = await client.query(`select count(*)::int as n from architecture_periods where ${P} = $1`, [id]);
       if (used.rows[0].n) throw new Error("Versi masih dipakai periode.");
@@ -378,6 +516,7 @@ export function makeVersionedRef(cfg: Config) {
    */
   function remapPeriod(periodId: string, versionId: string, actor: Actor) {
     return tx(async (client) => {
+      await lockPeriodReferences(client);
       const version = await versionOf(client, versionId);
       if (version.status !== "published") throw new Error("Hanya versi yang sudah terbit yang bisa dipakai periode.");
       const period = (await client.query(`select id, name, ${P} as version from architecture_periods where id = $1 for update`, [periodId])).rows[0];
@@ -444,6 +583,7 @@ export function makeVersionedRef(cfg: Config) {
 
   return {
     label: L,
+    editsActivePeriod: !!cfg.activePeriodEdits,
     loadSet,
     setSafe,
     listVersions,

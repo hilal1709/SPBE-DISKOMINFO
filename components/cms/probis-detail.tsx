@@ -52,8 +52,8 @@ export function ProbisDetail({ record, actor, onClose }: { record: ProbisRecord;
           <DetailField label="Level 3" value={rab(record.rab3)} />
           {(record.rabL4 || record.rabL5) && (
             <div className="grid gap-2 sm:grid-cols-2">
-              <DetailField label="Level 4" value={index.text(record.rabL4) ?? "—"} />
-              <DetailField label="Level 5" value={index.text(record.rabL5) ?? "—"} />
+              <DetailField label="Level 4" value={rab(record.rabL4)} />
+              <DetailField label="Level 5" value={rab(record.rabL5)} />
             </div>
           )}
         </div>
