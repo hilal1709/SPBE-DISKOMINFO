@@ -39,6 +39,16 @@ type Loaded = { period: string; rows: ChainRow[]; gaps: GapRecord[]; error?: str
 /** Jumlah domain yang sudah dimiliki probis. */
 const filled = (r: ChainRow) => chainStages.filter((s) => r[s]).length;
 
+/** Alasan temuan terbuka tidak bisa diimpor massal (syarat yang sama dengan server), atau null bila memenuhi. */
+const importBlocker = (g: GapRecord) =>
+  g.isSample ? "data contoh"
+  : !g.opdCode ? "OPD belum diisi"
+  : !g.sasaran?.trim() ? "sasaran belum diisi"
+  : g.rekomendasi.length > 250 ? "rekomendasi lebih dari 250 karakter"
+  : g.target.length > 500 ? "target lebih dari 500 karakter"
+  : !muatanConfig[g.domain] ? "domain tidak dikenal"
+  : null;
+
 /**
  * Gap Analysis: tiap proses bisnis tervalidasi diperiksa apakah sudah punya layanan, data, aplikasi, infrastruktur,
  * dan keamanan tervalidasi (langsung atau lewat rantai). Domain yang belum ada adalah kesenjangannya.
@@ -82,7 +92,7 @@ export function GapDashboard({ initial, periods, canExport, canManage }: { initi
   const complete = rows.filter((r) => filled(r) === chainStages.length).length;
   const visible = rows.filter((r) => (focus ? !r[focus] : show === "semua" || (show === "lengkap") === (filled(r) === chainStages.length)));
   const findings = (ready?.gaps ?? []).filter((g) => !pd.length || (g.opdCode && pd.includes(g.opdCode)));
-  const isImportable = (g: GapRecord) => g.status === "terbuka" && !g.roadmapId && !g.isSample && !!g.opdCode && !!g.sasaran && g.rekomendasi.length <= 250 && g.target.length <= 500 && !!muatanConfig[g.domain];
+  const isImportable = (g: GapRecord) => g.status === "terbuka" && !g.roadmapId && !importBlocker(g);
   const importable = (ready?.gaps ?? []).filter(isImportable);
   const visibleImportable = findings.filter(isImportable);
   const selectedImportable = visibleImportable.filter((g) => bulkSelected.includes(g.id));
@@ -261,7 +271,11 @@ export function GapDashboard({ initial, periods, canExport, canManage }: { initi
               { header: "Domain", sortValue: (g) => g.domain, cell: (g) => muatanConfig[g.domain]?.label ?? g.domain },
               { header: "Prioritas", sortValue: (g) => g.priority, cell: (g) => <Badge variant={g.priority === "tinggi" ? "warning" : "secondary"}>{priorityConfig[g.priority].label}</Badge> },
               { header: "Status", sortValue: (g) => g.status, cell: (g) => <Badge variant={g.status === "ditindaklanjuti" ? "success" : "muted"}>{gapStatusConfig[g.status].label}</Badge> },
-              { header: "Peta Rencana", cell: (g) => g.roadmapCode ?? "Belum diusulkan" },
+              { header: "Peta Rencana", cell: (g) => {
+                if (g.roadmapCode) return g.roadmapCode;
+                const blocker = canManage && g.status === "terbuka" ? importBlocker(g) : null;
+                return <span>Belum diusulkan{blocker && <span className="block text-xs text-muted-foreground">Tidak bisa dicentang: {blocker}</span>}</span>;
+              } },
             ]}
           />
         </>

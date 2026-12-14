@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Actor } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -7,7 +8,7 @@ import { copyLinks, LINKS_SQL, saveLinks } from "./links";
 import type { Muatan, RencanaStatus } from "./muatan";
 import type { IndicatorValues, RencanaValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
-import { importBatch, type ImportBatch } from "@/lib/cms/batch";
+import { codeSequence, importBatch, insertMany, type ImportBatch } from "@/lib/cms/batch";
 
 /**
  * Akses data CMS Peta Rencana (server saja). Dikelola langsung oleh Diskominfo (Admin Operator) tanpa alur verifikasi:
@@ -154,16 +155,54 @@ export async function insertRencana(client: PoolClient, v: RencanaValues, actor:
     values,
   );
   if (v.tautan?.length) await saveLinks(client, rows[0].id, v.tautan);
-  await logRencanaChange(client, actor, { id: rows[0].id, code, name: v.name, opdId: ref.opd_id, periodId: ref.period_id }, "created", { year: v.year, muatan: v.muatan, sasaran: v.sasaran, opd: v.opd, period: v.period, source: v.source, sourceRef: v.sourceRef, priorityBasis: v.evaluasi });
+  await logRencanaChange(client, actor, { id: rows[0].id, code, name: v.name, opdId: ref.opd_id, periodId: ref.period_id }, "created", createdDetail(v));
   return rows[0].id as string;
 }
 
-async function logRencanaChange(client: PoolClient, actor: Actor, record: { id: string; code: string; name: string; opdId: string; periodId: string }, event: string, detail: unknown) {
-  await client.query(
-    `insert into validation_history (actor_id, actor_name, from_status, to_status, note, domain, record_code, record_name, record_opd_id, event)
-     values ($1, $2, 'approved', 'approved', $3, 'peta-rencana', $4, $5, $6, $7)`,
-    [actor.id, actor.name, `[rencana_id:${record.id}][rencana_period:${record.periodId}] ${JSON.stringify(detail)}`, record.code, record.name, record.opdId, event],
-  );
+const HISTORY = ["actor_id", "actor_name", "from_status", "to_status", "note", "domain", "record_code", "record_name", "record_opd_id", "event"] as const;
+type HistoryRecord = { id: string; code: string; name: string; opdId: string; periodId: string };
+
+/** Satu baris riwayat, urutannya mengikuti HISTORY. */
+const historyRow = (actor: Actor, record: HistoryRecord, event: string, detail: unknown) => [
+  actor.id, actor.name, "approved", "approved", `[rencana_id:${record.id}][rencana_period:${record.periodId}] ${JSON.stringify(detail)}`, "peta-rencana", record.code, record.name, record.opdId, event,
+];
+
+const createdDetail = (v: RencanaValues) => ({ year: v.year, muatan: v.muatan, sasaran: v.sasaran, opd: v.opd, period: v.period, source: v.source, sourceRef: v.sourceRef, priorityBasis: v.evaluasi });
+
+async function logRencanaChange(client: PoolClient, actor: Actor, record: HistoryRecord, event: string, detail: unknown) {
+  await insertMany(client, "validation_history", HISTORY, [historyRow(actor, record, event, detail)]);
+}
+
+/**
+ * Sisipkan banyak kegiatan baru dengan jumlah query tetap (impor massal Gap Analysis): tiap query ±100 ms, jadi
+ * menyimpan satu per satu memakan menit. ID OPD dan periode sudah diketahui pemanggil. Mengembalikan ID sesuai urutan.
+ */
+export async function insertRencanaMany(client: PoolClient, rows: (RencanaValues & { opdId: string; periodId: string })[], actor: Actor) {
+  if (!rows.length) return [];
+  const { rows: found } = await client.query("select key, abbr from muatan where key = any($1)", [[...new Set(rows.map((v) => v.muatan))]]);
+  const abbr = new Map(found.map((m) => [m.key as string, m.abbr as string]));
+  const prefixes = rows.map((v) => {
+    if (!abbr.has(v.muatan)) throw new Error("Muatan tidak ditemukan.");
+    return `GSK-PRN ${abbr.get(v.muatan)}.`;
+  });
+  const next = codeSequence(client, "roadmap_items");
+  await next.preload(prefixes);
+  const items: unknown[][] = [];
+  const links: unknown[][] = [];
+  const history: unknown[][] = [];
+  const created: string[] = [];
+  for (const [i, v] of rows.entries()) {
+    const id = randomUUID();
+    const code = await next(prefixes[i]!, 3);
+    created.push(id);
+    items.push([id, code, ...columns(v), v.opdId, v.periodId, actor.id]);
+    for (const l of v.tautan ?? []) links.push([id, l.domain, l.code]);
+    history.push(historyRow(actor, { id, code, name: v.name, opdId: v.opdId, periodId: v.periodId }, "created", createdDetail(v)));
+  }
+  await insertMany(client, "roadmap_items", ["id", "code", ...COLS.split(", "), "opd_id", "period_id", "created_by"], items);
+  await insertMany(client, "roadmap_item_links", ["roadmap_item_id", "domain", "record_code"], links);
+  await insertMany(client, "validation_history", HISTORY, history);
+  return created;
 }
 
 const UPDATE = `update roadmap_items set ${COLS.split(", ")
