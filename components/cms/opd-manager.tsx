@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Add01Icon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
-import { createOpd, saveOpdPeriod } from "@/app/cms/actions";
+import { createOpd, mergeOpdPeriod, removeOpdPeriod, saveOpdPeriod } from "@/app/cms/actions";
 import { DataTable } from "@/components/blocks/data-table";
 import { Icon } from "@/components/icon";
 import { Reveal } from "@/components/motion/reveal";
@@ -11,19 +11,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatNumber } from "@/lib/format";
-import type { OpdPeriodRow } from "@/lib/opd/repo";
+import type { OpdHistoryRow, OpdPeriodRow } from "@/lib/opd/repo";
 
 type PeriodRef = { id: string; name: string; active: boolean };
 type Editing = { id: string | null; code: string; name: string; active: boolean; records: number };
 
 /** Nama dan keberlakuan Perangkat Daerah per periode arsitektur (SOTK berubah antarperiode). */
-export function OpdManager({ periods, period, rows }: { periods: PeriodRef[]; period: PeriodRef; rows: OpdPeriodRow[] }) {
+export function OpdManager({ periods, period, rows, history }: { periods: PeriodRef[]; period: PeriodRef; rows: OpdPeriodRow[]; history: OpdHistoryRow[] }) {
   const router = useRouter();
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [mergeTarget, setMergeTarget] = useState("");
+  const [confirmMerge, setConfirmMerge] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [pending, start] = useTransition();
   const isNew = editing?.id === null;
 
@@ -35,6 +39,32 @@ export function OpdManager({ periods, period, rows }: { periods: PeriodRef[]; pe
       toast.success(isNew ? `${editing.name} ditambahkan` : `${editing.name} disimpan`, { description: `Periode ${period.name}` });
       setEditing(null);
       router.refresh();
+    });
+  };
+
+  const merge = () => {
+    if (!editing?.id || !mergeTarget) return;
+    start(async () => {
+      const result = await mergeOpdPeriod(period.id, editing.id!, mergeTarget);
+      if (!result.ok) return void toast.error(result.error);
+      const count = Object.values(result.data.moved).reduce((sum, n) => sum + n, 0);
+      toast.success(`${result.data.source} digabung ke ${result.data.target}`, { description: `${formatNumber(count)} record tetap tersimpan; periode historis lain tidak berubah.` });
+      setConfirmMerge(false);
+      setEditing(null);
+      setMergeTarget("");
+      router.refresh();
+    });
+  };
+
+  const remove = () => {
+    if (!editing?.id) return;
+    start(async () => {
+      const result = await removeOpdPeriod(period.id, editing.id!);
+      if (!result.ok) return void toast.error(result.error);
+      setConfirmRemove(false);
+      setEditing(null);
+      router.refresh();
+      toast.success("OPD dihapus dari periode", { description: `${formatNumber(result.data.records)} isian historis tetap dipertahankan.` });
     });
   };
 
@@ -105,6 +135,20 @@ export function OpdManager({ periods, period, rows }: { periods: PeriodRef[]; pe
                   </span>
                 </label>
               )}
+              {!isNew && rows.some((r) => r.id !== editing.id && r.active) && (
+                <div className="grid gap-2 border-t pt-4">
+                  <Field>
+                    <FieldLabel htmlFor="opd-merge-target">Gabungkan ke OPD</FieldLabel>
+                    <Select value={mergeTarget} onValueChange={setMergeTarget}>
+                      <SelectTrigger id="opd-merge-target"><SelectValue placeholder="Pilih OPD tujuan" /></SelectTrigger>
+                      <SelectContent>{rows.filter((r) => r.id !== editing.id && r.active).map((r) => <SelectItem key={r.id} value={r.id}>{r.code} · {r.name}</SelectItem>)}</SelectContent>
+                    </Select>
+                    <FieldDescription>Record periode ini dialihkan; record dan riwayat tetap ada. Periode sebelumnya tidak berubah.</FieldDescription>
+                  </Field>
+                  <Button type="button" variant="outline" className="justify-self-start" disabled={!mergeTarget || pending} onClick={() => setConfirmMerge(true)}>Gabungkan OPD</Button>
+                </div>
+              )}
+              {!isNew && editing.active && <Button type="button" variant="destructive" className="justify-self-start" disabled={pending} onClick={() => setConfirmRemove(true)}>Hapus dari periode ini</Button>}
             </div>
           )}
           <DialogFooter>
@@ -113,6 +157,46 @@ export function OpdManager({ periods, period, rows }: { periods: PeriodRef[]; pe
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <AlertDialog open={confirmMerge} onOpenChange={setConfirmMerge}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Gabungkan OPD pada periode {period.name}?</AlertDialogTitle>
+            <AlertDialogDescription>Semua isian OPD ini pada periode tersebut akan berpindah ke OPD tujuan. ID record dan histori verifikasi dipertahankan, dan OPD sumber ditandai tidak berlaku.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Batal</AlertDialogCancel>
+            <AlertDialogAction disabled={pending} onClick={merge}>Gabungkan</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={confirmRemove} onOpenChange={setConfirmRemove}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Hapus {editing?.name} dari periode {period.name}?</AlertDialogTitle>
+            <AlertDialogDescription>OPD akan dinonaktifkan untuk periode ini. {formatNumber(editing?.records ?? 0)} isian, relasi, dan histori tetap ada; periode lain tidak berubah.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Batal</AlertDialogCancel>
+            <AlertDialogAction disabled={pending} onClick={remove}>Hapus dari periode</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <DataTable
+        title="Histori perubahan"
+        rows={history}
+        rowId={(row) => row.id}
+        searchText={(row) => `${row.code} ${row.name} ${row.actor} ${row.event} ${row.note}`}
+        searchPlaceholder="Cari histori"
+        pageSize={10}
+        minWidth={760}
+        columns={[
+          { header: "Waktu", sortValue: (row) => row.createdAt, cell: (row) => new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short" }).format(new Date(row.createdAt)) },
+          { header: "Aksi", sortValue: (row) => row.event, cell: (row) => row.event.replaceAll("opd_", "").replaceAll("_", " ") },
+          { header: "OPD", sortValue: (row) => row.code, cell: (row) => <span><b>{row.code}</b><span className="block text-xs text-muted-foreground">{row.name}</span></span> },
+          { header: "Perubahan", cell: (row) => row.note.replace(/^\[opd_period:[^\]]+\] /, "") },
+          { header: "Pelaksana", cell: (row) => row.actor },
+        ]}
+      />
     </Reveal>
   );
 }

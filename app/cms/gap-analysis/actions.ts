@@ -51,6 +51,18 @@ export async function chainDetailAction(period: string, code: string): Promise<A
   }
 }
 
+/** Temuan gap satu periode, dibatasi pada OPD akun bila tidak memiliki hak baca semua OPD. */
+export async function gapRecordsAction(period: string) {
+  try {
+    arg(periodName, period);
+    const actor = await currentActor();
+    if (!can.viewGap(actor)) throw new Error("Anda tidak memiliki akses ke Gap Analysis.");
+    return { ok: true as const, data: await repo.listGaps(period, opdScope(actor)) };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
 /** Pindai ulang kesenjangan satu periode dari data tervalidasi semua domain. */
 export async function scanGapAction(period: string): Promise<ActionResult<{ created: number; updated: number; closed: number; total: number }>> {
   try {
@@ -122,6 +134,40 @@ export async function proposeGapAction(id: string, input: RencanaInput): Promise
     const roadmapId = await repo.proposeToRoadmap(id, parsed.data, actor);
     refresh();
     return { ok: true, data: { roadmapId } };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Import semua gap yang memenuhi syarat, atau ID terpilih setelah pengguna meninjau preview. */
+export async function bulkImportGapsAction(input: { period: string; mode: "all" | "selected"; ids?: string[] }): Promise<ActionResult<{ imported: number; duplicates: number; skipped: number; eligible: number }>> {
+  const parsed = z.object({
+    period: periodName,
+    mode: z.enum(["all", "selected"]),
+    ids: z.array(idSchema).max(5000).optional(),
+  }).safeParse(input);
+  if (!parsed.success || (parsed.data?.mode === "selected" && !parsed.data.ids?.length)) return { ok: false, error: "Pilih sedikitnya satu rekomendasi yang memenuhi syarat." };
+  try {
+    const actor = await manager();
+    assertPeriodWritable(actor, parsed.data.period);
+    const result = await repo.importGapsToRoadmap(parsed.data.period, parsed.data.mode === "all" ? null : [...new Set(parsed.data.ids)], actor);
+    refresh();
+    return { ok: true, data: result };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Tolak usulan roadmap tanpa menghapus kegiatan atau tautan histori temuan. */
+export async function rejectGapProposalAction(id: string, note: string): Promise<ActionResult> {
+  try {
+    arg(idSchema, id);
+    arg(noteSchema, note);
+    const actor = await manager();
+    await assertGapWritable(actor, id);
+    await repo.rejectGapProposal(id, note.trim(), actor);
+    refresh();
+    return { ok: true, data: undefined };
   } catch (error) {
     return fail(error);
   }

@@ -85,6 +85,19 @@ export async function getRencana(id: string) {
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
+export type RencanaHistoryRow = { id: string; event: string; note: string; actor: string; createdAt: string };
+
+export async function rencanaHistory(id: string): Promise<RencanaHistoryRow[]> {
+  const { rows } = await db().query(
+    `select h.id, h.event, h.note, coalesce(h.actor_name, 'Sistem') as actor, h.created_at as "createdAt"
+     from validation_history h
+     where h.domain='peta-rencana' and left(h.note, length($1::text)) = $1::text
+     order by h.created_at desc limit 50`,
+    [`[rencana_id:${id}]`],
+  );
+  return rows as RencanaHistoryRow[];
+}
+
 /** Ringkasan beranda CMS: jumlah per status di periode aktif dan perubahan terbaru. */
 async function loadRencanaSummary() {
   const [counts, flags, recent] = await Promise.all([
@@ -141,7 +154,16 @@ export async function insertRencana(client: PoolClient, v: RencanaValues, actor:
     values,
   );
   if (v.tautan?.length) await saveLinks(client, rows[0].id, v.tautan);
+  await logRencanaChange(client, actor, { id: rows[0].id, code, name: v.name, opdId: ref.opd_id, periodId: ref.period_id }, "created", { year: v.year, muatan: v.muatan, sasaran: v.sasaran, opd: v.opd, period: v.period, source: v.source, sourceRef: v.sourceRef, priorityBasis: v.evaluasi });
   return rows[0].id as string;
+}
+
+async function logRencanaChange(client: PoolClient, actor: Actor, record: { id: string; code: string; name: string; opdId: string; periodId: string }, event: string, detail: unknown) {
+  await client.query(
+    `insert into validation_history (actor_id, actor_name, from_status, to_status, note, domain, record_code, record_name, record_opd_id, event)
+     values ($1, $2, 'approved', 'approved', $3, 'peta-rencana', $4, $5, $6, $7)`,
+    [actor.id, actor.name, `[rencana_id:${record.id}][rencana_period:${record.periodId}] ${JSON.stringify(detail)}`, record.code, record.name, record.opdId, event],
+  );
 }
 
 const UPDATE = `update roadmap_items set ${COLS.split(", ")
@@ -155,16 +177,29 @@ export function createRencana(v: RencanaValues, actor: Actor) {
 export function updateRencana(id: string, v: RencanaValues, actor: Actor) {
   return tx(async (client) => {
     const ref = await ids(client, v);
+    const old = await client.query(
+      `select r.code, r.name, r.year, r.sasaran, r.muatan, r.status, o.code as opd_code, ap.name as period_name
+       from roadmap_items r join opd o on o.id=r.opd_id join architecture_periods ap on ap.id=r.period_id where r.id=$1 for update of r`,
+      [id],
+    );
+    if (!old.rows[0]) throw new Error("Kegiatan rencana tidak ditemukan.");
     const { rowCount } = await client.query(`${UPDATE} where id = $1`, [id, ...columns(v), ref.opd_id, ref.period_id, actor.id]);
     if (!rowCount) throw new Error("Kegiatan rencana tidak ditemukan.");
     if (v.tautan) await saveLinks(client, id, v.tautan);
     await syncGap(client, id, v.status);
+    await logRencanaChange(client, actor, { id, code: old.rows[0].code, name: v.name, opdId: ref.opd_id, periodId: ref.period_id }, "updated", {
+      before: { name: old.rows[0].name, year: old.rows[0].year, sasaran: old.rows[0].sasaran, muatan: old.rows[0].muatan, status: old.rows[0].status, opd: old.rows[0].opd_code, period: old.rows[0].period_name },
+      after: { name: v.name, year: v.year, sasaran: v.sasaran, muatan: v.muatan, status: v.status, opd: v.opd, period: v.period, target: v.target, source: v.source, sourceRef: v.sourceRef },
+    });
     return id;
   });
 }
 
-export function deleteRencana(id: string) {
+export function deleteRencana(id: string, actor: Actor) {
   return tx(async (client) => {
+    const { rows } = await client.query("select code, name, opd_id, period_id from roadmap_items where id=$1 for update", [id]);
+    if (!rows[0]) throw new Error("Kegiatan rencana tidak ditemukan.");
+    await logRencanaChange(client, actor, { id, code: rows[0].code, name: rows[0].name, opdId: rows[0].opd_id, periodId: rows[0].period_id }, "deleted", { name: rows[0].name, code: rows[0].code });
     // Temuan gap yang diusulkan lewat kegiatan ini kembali terbuka.
     await client.query("update gap_analyses set status = 'terbuka', roadmap_item_id = null, updated_at = now() where roadmap_item_id = $1 and status = 'diusulkan'", [id]);
     await client.query("delete from roadmap_items where id = $1", [id]);
@@ -203,6 +238,7 @@ export function deferRencana(id: string, actor: Actor) {
       period = next.rows[0].name;
     }
     await client.query("update roadmap_items set status = 'ditunda', updated_by = $2, updated_at = now() where id = $1", [id, actor.id]);
+    await logRencanaChange(client, actor, { id, code: r.code, name: r.name, opdId: r.opd_id, periodId: r.period_id }, "deferred", { before: { year: r.year, status: r.status }, after: { year: r.year, status: "ditunda" }, plannedYear: year, plannedPeriod: period });
     const newId = await insertRencana(
       client,
       {

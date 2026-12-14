@@ -85,10 +85,20 @@ const queries: Record<GapRule, string> = {
       and not exists (select 1 from application_datasets ad join applications a on a.id = ad.application_id and a.status = 'approved' where ad.dataset_id = d.id)`,
   standar_kedaluwarsa: `
     select sa.code, sa.name, sa.opd_id, null,
-           'Masa berlaku berakhir ' || to_char((sa.attributes->>'akhir')::date, 'DD-MM-YYYY'), 'Pembaruan ' || sa.name, 'tinggi'
+           'Masa berlaku berakhir ' || substring(sa.attributes->>'akhir', 9, 2) || '-' || substring(sa.attributes->>'akhir', 6, 2) || '-' || substring(sa.attributes->>'akhir', 1, 4), 'Pembaruan ' || sa.name, 'tinggi'
     from security_activities sa
     where sa.period_id = $1 and sa.status = 'approved' and sa.kind = 'standar'
-      and sa.attributes->>'akhir' ~ '^\\d{4}-\\d{2}-\\d{2}$' and (sa.attributes->>'akhir')::date < current_date`,
+      and case
+        when sa.attributes->>'akhir' ~ '^\\d{4}-\\d{2}-\\d{2}$' then
+          case when substring(sa.attributes->>'akhir', 1, 4)::int between 1 and 9999
+                    and substring(sa.attributes->>'akhir', 6, 2)::int between 1 and 12
+                    and substring(sa.attributes->>'akhir', 9, 2)::int between 1 and
+                      case substring(sa.attributes->>'akhir', 6, 2)::int
+                        when 2 then 28 + case when substring(sa.attributes->>'akhir', 1, 4)::int % 400 = 0
+                                                   or (substring(sa.attributes->>'akhir', 1, 4)::int % 4 = 0 and substring(sa.attributes->>'akhir', 1, 4)::int % 100 <> 0) then 1 else 0 end
+                        when 4 then 30 when 6 then 30 when 9 then 30 when 11 then 30 else 31 end
+               then (sa.attributes->>'akhir')::date < current_date else false end
+        else false end`,
 };
 
 const COLUMNS = ["subject_code", "subject_name", "opd_id", "sasaran", "as_is", "rekomendasi", "priority"] as const;

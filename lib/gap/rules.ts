@@ -50,6 +50,21 @@ export const priorityConfig: Record<GapPriority, { label: string; tone: string }
   rendah: { label: "Rendah", tone: "--brand-sky" },
 };
 
+/** Dasar prioritas mengikuti kondisi CASE/konstanta pada query di detect.ts; bukan skor berbobot. */
+export const priorityBasis: Record<GapRule, (priority: GapPriority) => string> = {
+  probis_tanpa_layanan: () => "Rendah: layanan belum terhubung; aturan ini memberi prioritas rendah untuk semua proses bisnis yang memenuhi kondisi.",
+  layanan_belum_digital: (priority) => priority === "tinggi" ? "Tinggi: metode layanan tercatat tatap muka." : "Sedang: metode layanan tercatat hybrid.",
+  layanan_tanpa_data: () => "Rendah: belum ada dataset tervalidasi yang tertaut ke layanan.",
+  data_tidak_interoperabel: () => "Sedang: atribut interoperable pada dataset bernilai tidak.",
+  probis_tanpa_aplikasi: (priority) => priority === "tinggi" ? "Tinggi: proses bisnis berstatus baru dan belum didukung aplikasi tervalidasi." : "Sedang: proses bisnis berstatus upgrade dan belum didukung aplikasi tervalidasi.",
+  layanan_tanpa_aplikasi: (priority) => priority === "tinggi" ? "Tinggi: layanan elektronik belum memiliki aplikasi tervalidasi." : "Sedang: layanan tatap muka atau hybrid belum memiliki aplikasi tervalidasi.",
+  data_tanpa_aplikasi: () => "Rendah: belum ada aplikasi tervalidasi yang menghasilkan atau memakai dataset.",
+  aplikasi_tanpa_infra: () => "Sedang: tidak ditemukan tautan ke infrastruktur tervalidasi maupun kecocokan nama cloud/server.",
+  aplikasi_tanpa_keamanan: (priority) => priority === "tinggi" ? "Tinggi: aplikasi memiliki layanan tertaut, tetapi standar atau audit keamanan belum dicatat." : "Sedang: aplikasi tanpa layanan tertaut belum mencatat standar atau audit keamanan.",
+  infra_tanpa_keamanan: () => "Sedang: tidak ada array dependensi kegiatan keamanan yang terisi pada atribut komponen.",
+  standar_kedaluwarsa: () => "Tinggi: standar keamanan berjenis standar berstatus tervalidasi dan tanggal akhir berlakunya telah lewat.",
+};
+
 export const gapStatusKeys = ["terbuka", "diusulkan", "ditindaklanjuti", "diabaikan"] as const;
 export type GapStatus = (typeof gapStatusKeys)[number];
 export const gapStatusConfig: Record<GapStatus, { label: string; tone: string }> = {

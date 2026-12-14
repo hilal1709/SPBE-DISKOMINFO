@@ -23,7 +23,7 @@ export function EmptyState({
     <Empty className={cn("gap-2", className)}>
       <EmptyHeader className="max-w-md">
         <EmptyMedia className="mb-0">
-          <Illustration name={illustration} className={width} />
+          <Illustration name={illustration} loop={false} className={width} />
         </EmptyMedia>
         <EmptyTitle className="text-base font-semibold">{title}</EmptyTitle>
         {description && <EmptyDescription>{description}</EmptyDescription>}

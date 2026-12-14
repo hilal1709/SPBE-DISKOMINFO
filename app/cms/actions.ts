@@ -11,15 +11,21 @@ import * as periods from "@/lib/probis/periods";
 import { readUpload, validateRows, type ImportResult, type ImportRow } from "@/lib/probis/import";
 import * as repo from "@/lib/probis/repo";
 import * as aplikasiRepo from "@/lib/aplikasi/cms-repo";
+import * as aplikasiRelRepo from "@/lib/aplikasi/relationship-repo";
 import * as raaRepo from "@/lib/aplikasi/raa";
 import * as infraRepo from "@/lib/infrastruktur/cms-repo";
+import * as infraRelRepo from "@/lib/infrastruktur/relationship-repo";
 import * as keamananRepo from "@/lib/keamanan/cms-repo";
+import * as keamananRelRepo from "@/lib/keamanan/relationship-repo";
+import * as relationshipMutations from "@/lib/integrasi/relationship-mutations";
 import * as gapRepo from "@/lib/gap/cms-repo";
 import * as rencanaRepo from "@/lib/peta-rencana/cms-repo";
 import * as raiRepo from "@/lib/infrastruktur/rai";
 import * as dataRepo from "@/lib/data/cms-repo";
+import * as dataRelRepo from "@/lib/data/relationship-repo";
 import * as radRepo from "@/lib/data/rad";
 import * as layananRepo from "@/lib/layanan/cms-repo";
+import * as layananRelRepo from "@/lib/layanan/relationship-repo";
 import * as rabRepo from "@/lib/probis/rab";
 import * as ralRepo from "@/lib/layanan/ral";
 import type { RefKind, VersionedRef } from "@/lib/reference/versioned";
@@ -301,7 +307,7 @@ export async function saveOpdPeriod(periodId: string, opdId: string, name: strin
     arg(idSchema, opdId);
     const actor = await periodAdmin();
     await assertPeriodIdWritable(actor, periodId);
-    await opdRepo.saveOpdPeriod(periodId, opdId, arg(opdNameSchema, name), arg(z.boolean(), active));
+    await opdRepo.saveOpdPeriod(periodId, opdId, arg(opdNameSchema, name), arg(z.boolean(), active), actor);
     refresh({ reference: true });
     return { ok: true, data: undefined };
   } catch (error) {
@@ -314,9 +320,40 @@ export async function createOpd(periodId: string, code: string, name: string): P
     arg(idSchema, periodId);
     const actor = await periodAdmin();
     await assertPeriodIdWritable(actor, periodId);
-    await opdRepo.createOpd(periodId, arg(opdCodeSchema, code), arg(opdNameSchema, name));
+    await opdRepo.createOpd(periodId, arg(opdCodeSchema, code), arg(opdNameSchema, name), actor);
     refresh({ reference: true });
     return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Hapus OPD dari periode terpilih secara aman (nonaktifkan); seluruh rekaman dan periode lain dipertahankan. */
+export async function removeOpdPeriod(periodId: string, opdId: string): Promise<ActionResult<{ records: number }>> {
+  try {
+    arg(idSchema, periodId);
+    arg(idSchema, opdId);
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, periodId);
+    const data = await opdRepo.removeOpdPeriod(periodId, opdId, actor);
+    refresh({ reference: true });
+    return { ok: true, data };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/** Gabungkan isian dua OPD dalam satu periode tanpa menghapus record maupun jejak riwayatnya. */
+export async function mergeOpdPeriod(periodId: string, sourceId: string, targetId: string): Promise<ActionResult<{ source: string; target: string; moved: Record<string, number> }>> {
+  try {
+    arg(idSchema, periodId);
+    arg(idSchema, sourceId);
+    arg(idSchema, targetId);
+    const actor = await periodAdmin();
+    await assertPeriodIdWritable(actor, periodId);
+    const data = await opdRepo.mergeOpdPeriod(periodId, sourceId, targetId, actor);
+    refresh({ reference: true });
+    return { ok: true, data };
   } catch (error) {
     return fail(error);
   }
@@ -400,4 +437,120 @@ export async function setPeriodRefVersion(kind: RefKind, periodId: string, versi
     await assertPeriodIdWritable(actor, arg(idSchema, periodId));
     return ref.remapPeriod(periodId, arg(idSchema, versionId), actor);
   });
+}
+
+
+/* ---------- Relationship Linking (Integrasi Domain) ---------- */
+
+/**
+ * Link/unlink relationships antara domain entities (M2M).
+ * Digunakan oleh RelationshipManager component untuk save linking changes.
+ *
+ * @example
+ * updateDomainRelationship({
+ *   recordId: "probis-123",
+ *   recordDomain: "probis",
+ *   relationshipKey: "layanan",
+ *   relatedIds: ["layanan-1", "layanan-2"]
+ * })
+ */
+export async function updateDomainRelationship(input: {
+  recordId: string;
+  recordDomain: "probis" | "layanan" | "data" | "aplikasi" | "infrastruktur" | "keamanan";
+  relationshipKey: string;
+  relatedIds: string[];
+}): Promise<ActionResult<{ linked: number; unlinked: number }>> {
+  try {
+    const parsed = z.object({
+      recordId: z.string().uuid(),
+      recordDomain: z.enum(["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan"]),
+      relationshipKey: z.string().min(1).max(32),
+      relatedIds: z.array(z.string().uuid()).max(200),
+    }).safeParse(input);
+    if (!parsed.success) throw new Error("Data hubungan tidak valid.");
+    const actor = await currentActor();
+    const result = await relationshipMutations.updateDomainRelationship(
+      actor, parsed.data.recordDomain, parsed.data.recordId, parsed.data.relationshipKey, parsed.data.relatedIds,
+    );
+
+    refresh();
+    return { ok: true, data: result };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+/**
+ * Fetch available items yang dapat dihubungkan untuk suatu domain.
+ * Digunakan oleh RelationshipManager untuk populate checklist.
+ *
+ * Filter: Hanya tampilkan items dengan status = 'approved' (tervalidasi)
+ * atau items dalam same period jika draft.
+ *
+ * @example
+ * fetchLinkableItems({
+ *   domain: "layanan",
+ *   periodId: "period-123",
+ *   excludeIds: ["existing-layanan-1", "existing-layanan-2"]
+ * })
+ */
+export async function fetchLinkableItems(input: {
+  domain: "probis" | "layanan" | "data" | "aplikasi" | "infrastruktur" | "keamanan";
+  periodId: string;
+  excludeIds?: string[];
+}): Promise<ActionResult<Array<{ id: string; code: string; name: string; status: SubmissionStatus; opd?: string }>>> {
+  try {
+    const parsed = z.object({
+      domain: z.enum(["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan"]),
+      periodId: z.string().uuid(),
+      excludeIds: z.array(z.string().uuid()).max(200).optional(),
+    }).safeParse(input);
+    if (!parsed.success) throw new Error("Permintaan record tujuan tidak valid.");
+    const actor = await currentActor();
+    const availablePeriods = await periods.listPeriods();
+    const selectedPeriod = availablePeriods.find((period) => period.id === parsed.data.periodId);
+    if (!selectedPeriod) throw new Error("Periode tidak ditemukan.");
+    assertPeriodWritable(actor, selectedPeriod.name);
+    if (!can.edit(actor, { status: "draft", opdId: actor.opdId, period: selectedPeriod.name })) {
+      throw new Error("Anda tidak memiliki akses untuk mengelola hubungan pada periode ini.");
+    }
+    if (!can.readAll(actor) && !actor.opdId) throw new Error("Akun belum memiliki cakupan OPD.");
+
+    let items: Array<{ id: string; code: string; name: string; status: SubmissionStatus; opd?: string }> = [];
+
+    switch (parsed.data.domain) {
+      case "probis": {
+        items = await repo.getApprovedProbisForLinking(actor, parsed.data.periodId);
+        break;
+      }
+      case "layanan": {
+        items = await layananRelRepo.getApprovedLayananForLinking(actor, parsed.data.periodId);
+        break;
+      }
+      case "data": {
+        items = await dataRelRepo.getApprovedDataForLinking(actor, parsed.data.periodId);
+        break;
+      }
+      case "aplikasi": {
+        items = await aplikasiRelRepo.getApprovedAplikasiForLinking(actor, parsed.data.periodId);
+        break;
+      }
+      case "infrastruktur": {
+        items = await infraRelRepo.getApprovedInfrastrukturForLinking(actor, parsed.data.periodId);
+        break;
+      }
+      case "keamanan": {
+        items = await keamananRelRepo.getApprovedKeamananForLinking(actor, parsed.data.periodId);
+        break;
+      }
+    }
+
+    // Filter out excluded items
+    const excludeSet = new Set(parsed.data.excludeIds ?? []);
+    const filtered = items.filter((item) => !excludeSet.has(item.id));
+
+    return { ok: true, data: filtered };
+  } catch (error) {
+    return fail(error);
+  }
 }
