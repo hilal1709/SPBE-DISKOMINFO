@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { forbidden, xlsxResponse } from "@/lib/export/xlsx-response";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, cmsViewPeriod, currentActor, opdScope } from "@/lib/access";
 import { securityRefs } from "@/lib/keamanan/cms-repo";
 import { withSecurityLabels } from "@/lib/keamanan/link";
 import { listAplikasi } from "@/lib/aplikasi/cms-repo";
@@ -17,10 +17,10 @@ const securityOrder = ["standar", "audit", "peningkatan", "insiden", "edukasi", 
 const securityLabel = Object.fromEntries(securityFields.map((f) => [f.key, f.label]));
 
 /** Ekspor aplikasi dalam format 32 kolom template "Domain Arsitektur Aplikasi.xlsx" (+ periode & status). */
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
   if (!actor || !can.export(actor)) return forbidden();
-  const [records, raaSet, refs] = await Promise.all([listAplikasi({ opdId: opdScope(actor) }), raa.loadSet(), securityRefs()]);
+  const [records, raaSet, refs] = await Promise.all([listAplikasi({ opdId: opdScope(actor), period: cmsViewPeriod(actor, new URL(request.url).searchParams.get("period")) }), raa.loadSet(), securityRefs()]);
   // Dependensi keamanan tertaut diekspor sebagai "kode nama" agar terbaca dan bisa diimpor ulang.
   const rows = withSecurityLabels(records, refs);
   const raaFor = refResolver(raaSet);

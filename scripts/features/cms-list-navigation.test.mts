@@ -63,6 +63,31 @@ test("Probis: pilihan periode aktif tetap tersimpan di URL ketika bawaan menjadi
   assert.equal(params.get("periode"), active);
   assert.deepEqual(parseProbisParams(Object.fromEntries(params)), view);
   const all = { ...view, period: ALL_CMS_PERIODS };
-  assert.equal(probisParams(all).has("periode"), false);
+  assert.equal(probisParams(all).get("periode"), ALL_CMS_PERIODS);
   assert.deepEqual(parseProbisParams(Object.fromEntries(probisParams(all))), all);
+});
+
+test("periode login tetap terkunci walau URL meminta semua atau periode lain", () => {
+  for (const selected of [active, oldPeriod]) {
+    for (const periode of ["", active, oldPeriod, ALL_CMS_PERIODS]) {
+      const params = { periode, tab: "submitted" };
+      assert.deepEqual(cmsListFilters(new URLSearchParams(params), selected), { period: selected, tab: "submitted" });
+      assert.equal(parseProbisParams(params, selected).period, selected);
+    }
+  }
+});
+
+test("pengelola periode bisa melihat semua periode dan memilih periode melalui URL", () => {
+  for (const periode of [active, oldPeriod, ALL_CMS_PERIODS]) {
+    assert.equal(cmsListFilters(new URLSearchParams({ periode }), null).period, periode);
+    assert.equal(parseProbisParams({ periode }, null).period, periode);
+  }
+});
+
+test("daftar pengelola dimulai dari periode login dan menerima perubahan eksplisit", () => {
+  for (const periode of ["", active, ALL_CMS_PERIODS]) {
+    const expected = periode || oldPeriod;
+    assert.equal(cmsListFilters(new URLSearchParams({ periode }), null, oldPeriod).period, expected);
+    assert.equal(parseProbisParams({ periode }, null, oldPeriod).period, expected);
+  }
 });

@@ -37,7 +37,7 @@ const tabs: { value: Tab; label: string }[] = [
 /** Daftar kegiatan keamanan CMS: tab status, filter kegiatan, tabel ramping, detail via pop-up. */
 export function KeamananList({ rows, actor, periods }: { rows: KeamananRecord[]; actor: Actor; periods: PeriodOptions }) {
   const opd = useOpd();
-  const { tab, setTab, period, setPeriod } = useListFilters();
+  const { tab, setTab, period, setPeriod } = useListFilters(actor);
   const [pd, setPd] = useState<string[]>([]);
   const [jenis, setJenis] = useState<string[]>([]);
   const [selected, setSelected] = useState<KeamananRecord | null>(null);
@@ -80,7 +80,7 @@ export function KeamananList({ rows, actor, periods }: { rows: KeamananRecord[];
         filters={[
           ...(can.readAll(actor) ? [{ label: "Instansi", wide: true, multiple: true, searchable: true, options: opd.all().map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd }] : []),
           { label: "Kegiatan", wide: true, multiple: true, options: kegiatanOptions, values: jenis, onValuesChange: setJenis },
-          { label: "Periode", options: periods.periods, value: period, onChange: setPeriod },
+          ...(can.managePeriods(actor) ? [{ label: "Periode", options: periods.periods, value: period, onChange: setPeriod }] : []),
         ]}
       />
 
@@ -97,7 +97,7 @@ export function KeamananList({ rows, actor, periods }: { rows: KeamananRecord[];
           <>
             {can.export(actor) && (
               <Button asChild variant="outline">
-                <a href="/api/export/keamanan">
+                <a href={`/api/export/keamanan?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   Ekspor
                 </a>

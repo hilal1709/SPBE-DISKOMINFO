@@ -5,6 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { ComputerPhoneSyncIcon, Key01Icon, Logout01Icon, Menu01Icon, ViewIcon } from "@hugeicons/core-free-icons";
 import { logout } from "@/app/actions/auth";
+import { usePeriodChange } from "@/components/cms/use-period-change";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { PeriodOptions } from "@/lib/probis/reference";
 import { Banner } from "@/components/blocks/banner";
 import { Logo } from "@/components/brand/logo";
 import { Icon } from "@/components/icon";
@@ -22,7 +25,7 @@ import type { Permission } from "@/lib/permissions";
 import { initials } from "@/lib/roles";
 import type { Role } from "@/lib/types";
 
-export type CmsUser = { name: string; role: Role; perms: Permission[]; roleLabel: string; opdName?: string | null; demo: boolean; badges?: NavBadges };
+export type CmsUser = { periodOptions: PeriodOptions; period: string | null; inactivePeriod: boolean; name: string; role: Role; perms: Permission[]; roleLabel: string; opdName?: string | null; demo: boolean; badges?: NavBadges };
 
 function LogoutButton() {
   const { pending } = useFormStatus();
@@ -86,6 +89,8 @@ function Sidebar({ user, onNavigate }: { user: CmsUser; onNavigate?: () => void 
 /** Kerangka back-office CMS. Token warnanya dapat di-override lewat [data-theme="cms"] di globals.css. */
 export function CmsShell({ user, notice, children }: { user: CmsUser; notice?: React.ReactNode; children: React.ReactNode }) {
   const pathname = usePathname();
+  const { changePeriod, pending } = usePeriodChange();
+  const showPeriod = !user.period && (pathname === "/cms" || /\/(verifikasi|validasi|impor|muatan|referensi-ra[abldi])$/.test(pathname));
   const [open, setOpen] = useState(false);
   const current = activeItem(flattenNav(cmsNav), pathname);
   const section = current?.section ?? "CMS";
@@ -141,9 +146,24 @@ export function CmsShell({ user, notice, children }: { user: CmsUser; notice?: R
           </Sheet>
           <div className="min-w-0">
             <WordStagger as="h1" text={section} className="truncate text-lg font-bold tracking-tight" />
-            {current?.description && <p className="hidden truncate text-xs text-muted-foreground sm:block">{current.description}</p>}
+            {user.period ? (
+              <p className="truncate text-xs text-muted-foreground tabular-nums">
+                Periode {user.period}{user.inactivePeriod && " · Hanya baca"}
+                {current?.description && <span className="hidden sm:inline"> · {current.description}</span>}
+              </p>
+            ) : current?.description && <p className="hidden truncate text-xs text-muted-foreground sm:block">{current.description}</p>}
           </div>
-          <Button asChild className="ml-auto rounded-full">
+          {showPeriod && (
+            <Select value={user.periodOptions.active} onValueChange={changePeriod} disabled={pending}>
+              <SelectTrigger className="ml-auto shrink-0 tabular-nums" aria-label="Periode arsitektur">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {user.periodOptions.periods.map((name) => <SelectItem key={name} value={name}>{name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          <Button asChild className={showPeriod ? "rounded-full" : "ml-auto rounded-full"}>
             <Link href="/">
               <Icon icon={ViewIcon} size={16} />
               <span className="hidden sm:inline">Lihat portal</span>

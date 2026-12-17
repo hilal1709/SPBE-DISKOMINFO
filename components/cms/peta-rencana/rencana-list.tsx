@@ -1,4 +1,5 @@
 "use client";
+import { usePeriodChange } from "@/components/cms/use-period-change";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Add01Icon, Download04Icon } from "@hugeicons/core-free-icons";
@@ -32,6 +33,7 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
   const muatanBook = useMuatan();
   const [tab, setTab] = useState<Tab>("all");
   const [period, setPeriod] = useState(periods.active);
+  const { changePeriod } = usePeriodChange(setPeriod);
   const [tahun, setTahun] = useState<string[]>([]);
   const [pd, setPd] = useState<string[]>([]);
   const [muatan, setMuatan] = useState<string[]>([]);
@@ -91,7 +93,7 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
 
       <FilterBar
         filters={[
-          { label: "Periode", required: true, options: periods.periods, value: period, onChange: (v) => (setPeriod(v), setTahun([])) },
+          { label: "Periode", required: true, options: periods.periods, value: period, onChange: (v) => (changePeriod(v), setTahun([])) },
           { label: "Tahun", multiple: true, options: yearsWithRecords(period, rows), values: tahun, onValuesChange: setTahun },
           { label: "Perangkat Daerah", wide: true, multiple: true, searchable: true, options: opd.all(period).map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd },
           { label: "Muatan", multiple: true, options: muatanBook.options, values: muatan, onValuesChange: setMuatan },
@@ -111,7 +113,7 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
           <>
             {canExport && (
               <Button asChild variant="outline" title={exportOwnOnly ? "Ekspor berisi kegiatan OPD Anda" : undefined}>
-                <a href="/api/export/peta-rencana">
+                <a href={`/api/export/peta-rencana?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   {exportOwnOnly ? "Ekspor OPD saya" : "Ekspor"}
                 </a>

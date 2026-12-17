@@ -1,3 +1,4 @@
+import { periodScope, type Actor } from "@/lib/permissions";
 import { cached, TAGS } from "@/lib/cache";
 import { getDb } from "@/lib/db";
 import { inheritOpd } from "@/lib/opd/repo";
@@ -124,12 +125,23 @@ export async function periodOptions(): Promise<PeriodOptions> {
   return { periods: samplePeriods, active: sampleActivePeriod };
 }
 
+/** Periode bawaan form dan pilihan yang boleh dikirim ke klien CMS. */
+export async function cmsPeriodOptions(actor: Actor): Promise<PeriodOptions> {
+  const period = periodScope(actor);
+  if (period !== null) return { periods: [period], active: period };
+  const options = await periodOptions();
+  return actor.selectedPeriod && options.periods.includes(actor.selectedPeriod)
+    ? { ...options, active: actor.selectedPeriod }
+    : options;
+}
+
 /** Buat periode kosong atau salin data dan riwayat periode sumber dalam satu transaksi. */
-export async function createPeriod(start: number, end: number, importFrom?: { periodId: string }) {
+export async function createPeriod(start: number, end: number, importFrom?: { periodId: string }, period: string | null = null) {
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 2000 || end > 2100) throw new Error("Tahun tidak valid.");
   const span = end - start + 1;
   if (span < MIN_SPAN || span > MAX_SPAN) throw new Error(`Rentang periode ${MIN_SPAN}–${MAX_SPAN} tahun (sekarang ${span} tahun).`);
   const overlap = await db().query("select name from architecture_periods where start_year <= $2 and end_year >= $1", [start, end]);
+  if (period && overlap.rows.length) throw new Error("Rentang tahun bertumpang tindih dengan periode yang sudah ada.");
   if (overlap.rows.length) throw new Error(`Bertumpang tindih dengan periode ${overlap.rows.map((r) => r.name).join(", ")}.`);
   const name = `${start}–${end}`;
   // Periode kosong memakai versi terbit umum terbaru; salinan mewarisi versi periode sumber.
@@ -140,7 +152,7 @@ export async function createPeriod(start: number, end: number, importFrom?: { pe
     await client.query("begin");
     await lockPeriodReferences(client);
     if (importFrom) {
-      const source = await client.query("select id from architecture_periods where id = $1 and end_year < $2", [importFrom.periodId, start]);
+      const source = await client.query("select id from architecture_periods where id = $1 and end_year < $2 and ($3::text is null or name = $3)", [importFrom.periodId, start, period]);
       if (!source.rowCount) throw new Error("Periode sumber harus ada dan berakhir sebelum periode baru.");
     }
     const { rows } = await client.query(

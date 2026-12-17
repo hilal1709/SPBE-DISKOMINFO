@@ -85,15 +85,15 @@ export async function getGap(id: string) {
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
-/** Ringkasan periode aktif (beranda CMS & peringatan di Peta Rencana). */
-async function loadGapSummary() {
+/** Ringkasan sesuai cakupan periode (beranda CMS & peringatan di Peta Rencana). */
+async function loadGapSummary(period: string | null) {
   const { rows } = await db().query(
     `select g.status, count(*)::int as n, count(*) filter (where g.priority = 'tinggi')::int as high, count(*) filter (where g.is_sample)::int as samples
-     from gap_analyses g join architecture_periods ap on ap.id = g.period_id where ap.is_active group by 1`,
+     from gap_analyses g join architecture_periods ap on ap.id = g.period_id where ($1::text is null or ap.name = $1) group by 1`,
+    [period],
   );
-  const { rows: all } = await db().query("select count(*) filter (where is_sample)::int as samples from gap_analyses");
   const by = Object.fromEntries(rows.map((r) => [r.status, r])) as Partial<Record<GapStatus, { n: number; high: number }>>;
-  return { counts: Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<GapStatus, number>>, openHigh: by.terbuka?.high ?? 0, samples: all[0].samples as number };
+  return { counts: Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<GapStatus, number>>, openHigh: by.terbuka?.high ?? 0, samples: rows.reduce((total, row) => total + row.samples, 0) };
 }
 
 async function periodId(client: PoolClient, period: string) {

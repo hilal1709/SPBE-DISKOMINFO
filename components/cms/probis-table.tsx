@@ -1,4 +1,5 @@
 "use client";
+import { usePeriodChange } from "@/components/cms/use-period-change";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -72,7 +73,7 @@ export function ProbisTable({
   const setTab = (value: Tab) => update({ tab: value });
   const setPd = (value: string[]) => update({ pd: value });
   const setRab1 = (value: string[]) => update({ rab1: value });
-  const setPeriod = (value: string) => update({ period: value });
+  const { changePeriod: setPeriod } = usePeriodChange((value) => update({ period: value }));
   const counts = new Map<string, number>(Object.entries(totals));
   const server: ServerPaging = {
     total,
@@ -114,7 +115,7 @@ export function ProbisTable({
           ...(can.readAll(actor) ? [{ label: "Perangkat Daerah", wide: true, multiple: true, searchable: true, options: opd.all(period).map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd }] : []),
           { label: "RAB 1", multiple: true, options: rabs.forPeriod(period === "__all" ? undefined : period).level(1).map((n) => ({ value: n.code, label: `${n.code} ${n.name}` })), values: rab1, onValuesChange: setRab1 },
           { label: "Diagram", options: [{ value: "ada", label: "Sudah ada" }, { value: "belum", label: "Belum ada" }], value: diagram || "__all", onChange: (value: string) => update({ diagram: value === "ada" || value === "belum" ? value : "" }) },
-          { label: "Periode", options: periods.periods, value: period, onChange: setPeriod },
+          ...(can.managePeriods(actor) ? [{ label: "Periode", options: periods.periods, value: period, onChange: setPeriod }] : []),
         ]}
       />
 
@@ -132,7 +133,7 @@ export function ProbisTable({
           <>
             {can.export(actor) && (
               <Button asChild variant="outline">
-                <a href="/api/export/proses-bisnis">
+                <a href={`/api/export/proses-bisnis?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   Ekspor
                 </a>

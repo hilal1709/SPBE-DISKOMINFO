@@ -44,7 +44,7 @@ export function LayananTable({ rows, actor, periods }: { rows: LayananRecord[]; 
   const rabs = useRabSet();
   /** Nama RAL mengikuti versi RAL periode masing-masing layanan. */
   const ral = (code: string | null, period: string) => (code ? rals.forPeriod(period).label(code) : "—");
-  const { tab, setTab, period, setPeriod } = useListFilters();
+  const { tab, setTab, period, setPeriod } = useListFilters(actor);
   const [pd, setPd] = useState<string[]>([]);
   const [metode, setMetode] = useState<string[]>([]);
   const [target, setTarget] = useState<string[]>([]);
@@ -99,7 +99,7 @@ export function LayananTable({ rows, actor, periods }: { rows: LayananRecord[]; 
           ...(can.readAll(actor) ? [{ label: "Perangkat Daerah", wide: true, multiple: true, searchable: true, options: opd.all().map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd }] : []),
           { label: "Metode", multiple: true, options: metodeOptions, values: metode, onValuesChange: setMetode },
           { label: "Target", multiple: true, options: targetOptions, values: target, onValuesChange: setTarget },
-          { label: "Periode", options: periods.periods, value: period, onChange: setPeriod },
+          ...(can.managePeriods(actor) ? [{ label: "Periode", options: periods.periods, value: period, onChange: setPeriod }] : []),
         ]}
       />
 
@@ -116,7 +116,7 @@ export function LayananTable({ rows, actor, periods }: { rows: LayananRecord[]; 
           <>
             {can.export(actor) && (
               <Button asChild variant="outline">
-                <a href="/api/export/layanan">
+                <a href={`/api/export/layanan?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   Ekspor
                 </a>

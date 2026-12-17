@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { forbidden, xlsxResponse } from "@/lib/export/xlsx-response";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, currentActor, opdScope, periodScope } from "@/lib/access";
 import { chainCoverage } from "@/lib/gap/chain";
 import { chainLabel, chainStages } from "@/lib/gap/rules";
 import { periodOptions } from "@/lib/probis/periods";
@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
   if (!actor || !can.export(actor) || !can.viewGap(actor)) return forbidden();
   const asked = new URL(request.url).searchParams.get("period");
-  const period = asked && periodName.safeParse(asked).success ? asked : (await periodOptions()).active;
+  const period = periodScope(actor) ?? (asked && periodName.safeParse(asked).success ? asked : actor.selectedPeriod ?? (await periodOptions()).active);
   const rows = await chainCoverage(period, opdScope(actor));
   const header = ["ID", "Proses bisnis", "Perangkat Daerah", ...chainStages.map((s) => chainLabel[s]), "Kelengkapan"];
   const body = rows.map((r) => {

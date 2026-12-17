@@ -40,7 +40,7 @@ export function InfrastrukturList({ rows, actor, periods }: { rows: Infrastruktu
   const opd = useOpd();
   const rais = useRaiSet();
   const rai = (code: string | null, period: string) => (code ? rais.forPeriod(period).label(code) : "—");
-  const { tab, setTab, period, setPeriod } = useListFilters();
+  const { tab, setTab, period, setPeriod } = useListFilters(actor);
   const [pd, setPd] = useState<string[]>([]);
   const [jenis, setJenis] = useState<string[]>([]);
   const [owner, setOwner] = useState<string[]>([]);
@@ -95,7 +95,7 @@ export function InfrastrukturList({ rows, actor, periods }: { rows: Infrastruktu
           ...(can.readAll(actor) ? [{ label: "Instansi", wide: true, multiple: true, searchable: true, options: opd.all().map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd }] : []),
           { label: "Komponen", wide: true, multiple: true, options: jenisOptions, values: jenis, onValuesChange: setJenis },
           { label: "Kepemilikan", multiple: true, options: [...kepemilikanOptions], values: owner, onValuesChange: setOwner },
-          { label: "Periode", options: periods.periods, value: period, onChange: setPeriod },
+          ...(can.managePeriods(actor) ? [{ label: "Periode", options: periods.periods, value: period, onChange: setPeriod }] : []),
         ]}
       />
 
@@ -112,7 +112,7 @@ export function InfrastrukturList({ rows, actor, periods }: { rows: Infrastruktu
           <>
             {can.export(actor) && (
               <Button asChild variant="outline">
-                <a href="/api/export/infrastruktur">
+                <a href={`/api/export/infrastruktur?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   Ekspor
                 </a>

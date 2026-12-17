@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { isOwnVerification } from "@/app/cms/workflow-actions";
 import type { ActionResult } from "@/lib/cms/result";
-import { can, stageOf, type Actor, type ReviewDomain } from "@/lib/permissions";
+import { can, canWritePeriod, stageOf, type Actor, type ReviewDomain } from "@/lib/permissions";
 import { reviewLabel } from "@/lib/probis/reference";
 import type { ProbisReview, SubmissionStatus } from "@/lib/types";
 
@@ -75,7 +75,7 @@ export function ReviewActions({
   onDone,
   domain = "probis",
 }: {
-  record: { id: string; name: string; status: SubmissionStatus; opdId: string };
+  record: { id: string; name: string; status: SubmissionStatus; opdId: string; period: string };
   actor: Actor;
   /** "Probis" / "Layanan" untuk pesan toast. */
   noun: string;
@@ -96,11 +96,12 @@ export function ReviewActions({
   const busy = useRef(false);
   const editable = can.edit(actor, record);
   const submittable = can.submit(actor, record);
-  const withdrawable = can.withdraw(actor, record);
+  const writable = canWritePeriod(actor, record.period);
+  const withdrawable = writable && can.withdraw(actor, record);
   /** Record tayang harus ditarik dulu sebelum dihapus. */
   const deletable = editable && record.status !== "approved";
   const stage = stageOf(record.status);
-  const awaiting = !!stage && can.review(actor, stage, domain);
+  const awaiting = writable && !!stage && can.review(actor, stage, domain);
   /** B4: akun yang memverifikasi tidak boleh memvalidasi record yang sama (server juga menolak). */
   const [ownVerification, setOwnVerification] = useState(false);
   useEffect(() => {

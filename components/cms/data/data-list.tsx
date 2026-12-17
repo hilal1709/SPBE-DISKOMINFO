@@ -42,7 +42,7 @@ export function DataList({ rows, actor, periods }: { rows: DataRecord[]; actor: 
   const rads = useRadSet();
   /** Nama RAD mengikuti versi RAD periode masing-masing data. */
   const rad = (code: string | null, period: string) => (code ? rads.forPeriod(period).label(code) : "—");
-  const { tab, setTab, period, setPeriod } = useListFilters();
+  const { tab, setTab, period, setPeriod } = useListFilters(actor);
   const [pd, setPd] = useState<string[]>([]);
   const [sifat, setSifat] = useState<string[]>([]);
   const [jenis, setJenis] = useState<string[]>([]);
@@ -94,7 +94,7 @@ export function DataList({ rows, actor, periods }: { rows: DataRecord[]; actor: 
           ...(can.readAll(actor) ? [{ label: "Wali data", wide: true, multiple: true, searchable: true, options: opd.all().map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd }] : []),
           { label: "Sifat", multiple: true, options: sifatOptions, values: sifat, onValuesChange: setSifat },
           { label: "Jenis", multiple: true, options: jenisOptions, values: jenis, onValuesChange: setJenis },
-          { label: "Periode", options: periods.periods, value: period, onChange: setPeriod },
+          ...(can.managePeriods(actor) ? [{ label: "Periode", options: periods.periods, value: period, onChange: setPeriod }] : []),
         ]}
       />
 
@@ -111,7 +111,7 @@ export function DataList({ rows, actor, periods }: { rows: DataRecord[]; actor: 
           <>
             {can.export(actor) && (
               <Button asChild variant="outline">
-                <a href="/api/export/data">
+                <a href={`/api/export/data?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   Ekspor
                 </a>

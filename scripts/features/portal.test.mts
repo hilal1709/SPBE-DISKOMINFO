@@ -13,7 +13,7 @@ import type { DataInfo, KegiatanKeamanan } from "@/lib/types";
 import { publicNav } from "@/lib/navigation";
 import { indexablePages, pageMetadata, breadcrumbJsonLd } from "@/lib/seo";
 
-const actor = (perms = defaultGrants.operator_opd, opdId: string | null = "opd-a"): Actor => ({ id: "test", name: "Test", role: "operator_opd", roleName: "Test", opdId, demo: false, perms });
+const actor = (perms = defaultGrants.operator_opd, opdId: string | null = "opd-a"): Actor => ({ id: "test", name: "Test", role: "operator_opd", roleName: "Test", opdId, demo: false, perms, selectedPeriod: "2025–2029" });
 const node = (id: string, domain: DomainNode["domain"]): DomainNode => ({ id, domain, code: id, name: id, opd: "OPD", opdName: "OPD", period: "2025–2029", category: "test" });
 const edge = (source: string, target: string, storage: DomainEdge["storage"] = "junction"): DomainEdge => ({ id: `${source}:${target}:${storage}`, source, target, storage, label: "test", origin: "test" });
 
@@ -52,6 +52,7 @@ test("existing search enforces scope and editable statuses in all six domains an
   for (const domain of domainKeys) await findEditableRecords(db, actor(), domain, query);
   assert.equal(calls.length, 6);
   for (const call of calls) {
+    assert.equal(call.values[3], "2025–2029"); assert.match(call.sql, /p.name = \$4/);
     assert.equal(call.values[0], "opd-a"); assert.equal(call.values[1], false);
     assert.match(call.sql, /'draft','rejected'/); assert.match(call.sql, /limit 20/);
     assert(!call.sql.includes(query)); assert.match(String(call.values[2]), /OR 1=1/);

@@ -1,3 +1,4 @@
+import { ALL_CMS_PERIODS } from "@/lib/cms/list-navigation";
 import type { RefKind } from "@/lib/reference/versioned";
 import type { BuiltinRole, ProbisRecord, Role, SubmissionStatus } from "@/lib/types";
 
@@ -34,7 +35,7 @@ export const permissionCatalog = [
   { group: "Perencanaan", key: "rencana", label: "Kelola gap analysis & peta rencana" },
   { group: "Perencanaan", key: "view.gap", label: "Lihat gap analysis" },
   { group: "Perencanaan", key: "view.keamanan", label: "Lihat dashboard Keamanan" },
-  { group: "Pengaturan", key: "periods", label: "Kelola periode arsitektur" },
+  { group: "Pengaturan", key: "periods", label: "Kelola periode arsitektur", hint: "Bisa berganti periode dan mengubah data periode nonaktif sesuai izin data" },
   { group: "Pengaturan", key: "users", label: "Kelola akun & hak akses" },
 ] as const;
 
@@ -75,12 +76,42 @@ export type Actor = {
   mustChangePassword?: boolean;
   /** Periode aktif global, dimuat ulang pada setiap permintaan CMS. */
   activePeriod?: string;
+  /** Periode yang dipilih saat masuk, menjadi batas akses bagi pengguna tanpa izin kelola periode. */
+  selectedPeriod?: string;
 };
 
-export const canWritePeriod = (actor: Actor, period: string) => actor.role === "superadmin" || (!!actor.activePeriod && actor.activePeriod === period);
+/** Pengelola periode dapat melihat semua periode (null). Izin readAll hanya mengatur OPD. */
+export function periodScope(actor: Actor): string | null {
+  if (can.managePeriods(actor)) return null;
+  const period = actor.selectedPeriod ?? actor.activePeriod;
+  if (!period || period === ALL_CMS_PERIODS) throw new Error("Periode sesi tidak valid. Silakan masuk kembali.");
+  return period;
+}
+
+/** Pilihan awal CMS berasal dari sesi. Hanya pengelola periode boleh menggantinya. */
+export function cmsViewPeriod(actor: Actor, requested?: string | null): string | null {
+  const locked = periodScope(actor);
+  if (locked) return locked;
+  if (requested === ALL_CMS_PERIODS) return null;
+  return requested || actor.selectedPeriod || actor.activePeriod || null;
+}
+
+export function canReadPeriod(actor: Actor, period: string) {
+  const scope = periodScope(actor);
+  return scope === null || scope === period;
+}
+
+export function assertPeriodReadable(actor: Actor, period: string) {
+  if (!canReadPeriod(actor, period)) throw new Error("Periode tidak sesuai dengan pilihan saat masuk.");
+}
+
+export const canWritePeriod = (actor: Actor, period: string) =>
+  can.managePeriods(actor) || (!!actor.activePeriod && actor.activePeriod === period && canReadPeriod(actor, period));
 
 export function assertPeriodWritable(actor: Actor, period: string) {
-  if (!canWritePeriod(actor, period)) throw new Error("Hanya superadmin yang dapat mengubah periode nonaktif.");
+  if (canWritePeriod(actor, period)) return;
+  if (period !== actor.activePeriod) throw new Error("Perubahan data periode nonaktif memerlukan izin Kelola periode arsitektur.");
+  throw new Error("Periode tidak sesuai dengan pilihan saat masuk.");
 }
 
 /** Nama tim pemeriksa per domain dan tahap (untuk teks antrean & beranda). */
@@ -96,14 +127,19 @@ export const reviewTeam = (stage: ReviewStage, domain: ReviewDomain = "probis") 
 const editable = new Set(["draft", "rejected"]);
 const has = (a: Pick<Actor, "perms">, p: Permission) => a.perms.includes(p);
 
+const inOpd = (a: Actor, opdId: string | null | undefined) =>
+  has(a, "readAll") || (!!a.opdId && a.opdId === opdId);
+
 /** Pemeriksaan hak akses CMS; izin per peran diatur di Pengaturan → Hak Akses, aturan per baris (status, OPD) tetap di sini. */
 export const can = {
   readAll: (a: Actor) => has(a, "readAll"),
   /** Boleh membaca rincian (riwayat review, dsb.) baris milik OPD ini? */
-  read: (a: Actor, opdId: string | null | undefined) => has(a, "readAll") || (!!a.opdId && a.opdId === opdId),
+  read: (a: Actor, opdId: string | null | undefined, period: string) =>
+    canReadPeriod(a, period) && inOpd(a, opdId),
   create: (a: Actor) => has(a, "create"),
   edit: (a: Actor, r: Pick<ProbisRecord, "status"> & { opdId?: string | null; period?: string }) =>
-    (!r.period || canWritePeriod(a, r.period)) && (has(a, "editAny") || (editable.has(r.status) && has(a, "edit") && (has(a, "readAll") || (!!a.opdId && a.opdId === r.opdId)))),
+    (!r.period || canWritePeriod(a, r.period)) && inOpd(a, r.opdId) &&
+    (has(a, "editAny") || (editable.has(r.status) && has(a, "edit"))),
   /** Ajukan hanya dari Draf/Dikembalikan, termasuk untuk Superadmin (B9/B16): record tayang ditarik lewat `withdraw`. */
   submit: (a: Actor, r: Pick<ProbisRecord, "status"> & { opdId?: string | null }) => editable.has(r.status) && can.edit(a, r),
   /** Tarik record tayang dari portal (kembali ke Draf, alasan wajib): tim validasi atau Superadmin. */
@@ -114,7 +150,7 @@ export const can = {
   validate: (a: Actor) => has(a, "validate"),
   import: (a: Actor) => has(a, "import"),
   export: (a: Actor) => has(a, "export"),
-  managePeriods: (a: Actor) => has(a, "periods"),
+  managePeriods: (a: Actor) => a.role === lockedRole || has(a, "periods"),
   /** Pengelola referensi arsitektur per jenis; tanpa jenis = salah satu referensi. */
   manageReference: (a: Actor, kind?: RefKind) => (kind ? has(a, `ref.${kind}`) : a.perms.some((p) => p.startsWith("ref."))),
   /** Dashboard Keamanan (wajib login). */

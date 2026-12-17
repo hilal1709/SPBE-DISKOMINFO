@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import type { Actor } from "@/lib/access";
+import { assertPeriodWritable, type Actor } from "@/lib/permissions";
 import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
 import type { RencanaIndicator, RencanaLink, RencanaRecord } from "@/lib/types";
@@ -76,8 +76,8 @@ const toRecord = (r: Row): RencanaRecord => ({
   tautan: r.tautan ?? [],
 });
 
-async function loadListRencana() {
-  const { rows } = await db().query<Row>(`${SELECT} order by ap.start_year desc, r.year, r.code`);
+async function loadListRencana(period: string | null) {
+  const { rows } = await db().query<Row>(`${SELECT} where ($1::text is null or ap.name = $1) order by ap.start_year desc, r.year, r.code`, [period]);
   return rows.map(toRecord);
 }
 
@@ -99,14 +99,14 @@ export async function rencanaHistory(id: string): Promise<RencanaHistoryRow[]> {
   return rows as RencanaHistoryRow[];
 }
 
-/** Ringkasan beranda CMS: jumlah per status di periode aktif dan perubahan terbaru. */
-async function loadRencanaSummary() {
+/** Ringkasan beranda CMS: jumlah per status dalam cakupan periode dan perubahan terbaru. */
+async function loadRencanaSummary(period: string | null) {
   const [counts, flags, recent] = await Promise.all([
     db().query(
-      "select r.status, count(*)::int as n from roadmap_items r join architecture_periods ap on ap.id = r.period_id where ap.is_active group by 1",
+      "select r.status, count(*)::int as n from roadmap_items r join architecture_periods ap on ap.id = r.period_id where ($1::text is null or ap.name = $1) group by 1", [period],
     ),
-    db().query("select count(*) filter (where is_sample)::int as samples from roadmap_items"),
-    db().query("select r.id, r.name, r.status, r.updated_at, u.name as actor_name from roadmap_items r left join users u on u.id = coalesce(r.updated_by, r.created_by) order by r.updated_at desc limit 8"),
+    db().query("select count(*) filter (where is_sample)::int as samples from roadmap_items where ($1::text is null or period_id = (select id from architecture_periods where name = $1))", [period]),
+    db().query("select r.id, r.name, r.status, r.updated_at, u.name as actor_name from roadmap_items r left join users u on u.id = coalesce(r.updated_by, r.created_by) where ($1::text is null or r.period_id = (select id from architecture_periods where name = $1)) order by r.updated_at desc limit 8", [period]),
   ]);
   return {
     samples: flags.rows[0].samples as number,
@@ -276,6 +276,8 @@ export function deferRencana(id: string, actor: Actor) {
       if (!next.rows[0]) throw new Error(`Periode yang memuat tahun ${year} belum terdaftar. Tambahkan di Pengaturan › Periode Arsitektur.`);
       period = next.rows[0].name;
     }
+    assertPeriodWritable(actor, r.period_name);
+    assertPeriodWritable(actor, period);
     await client.query("update roadmap_items set status = 'ditunda', updated_by = $2, updated_at = now() where id = $1", [id, actor.id]);
     await logRencanaChange(client, actor, { id, code: r.code, name: r.name, opdId: r.opd_id, periodId: r.period_id }, "deferred", { before: { year: r.year, status: r.status }, after: { year: r.year, status: "ditunda" }, plannedYear: year, plannedPeriod: period });
     const newId = await insertRencana(
@@ -334,9 +336,9 @@ export function importRows(rows: (RencanaValues & { code?: string | null })[], a
 }
 
 /** Pasangan "ID|periode" yang sudah ada (pratinjau impor). */
-export async function existingCodes(codes: string[]) {
+export async function existingCodes(codes: string[], period: string | null) {
   if (!codes.length) return new Set<string>();
-  const { rows } = await db().query("select r.code, ap.name as period from roadmap_items r join architecture_periods ap on ap.id = r.period_id where r.code = any($1)", [codes]);
+  const { rows } = await db().query("select r.code, ap.name as period from roadmap_items r join architecture_periods ap on ap.id = r.period_id where r.code = any($1) and ($2::text is null or ap.name = $2)", [codes, period]);
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }
 
@@ -351,9 +353,10 @@ export async function clearSamples() {
 
 /* ── Indikator & target ── */
 
-export async function listIndicatorsCms(): Promise<RencanaIndicator[]> {
+export async function listIndicatorsCms(period: string | null): Promise<RencanaIndicator[]> {
   const { rows } = await db().query(
-    "select i.id, ap.name as period, i.sasaran, i.inisiatif, i.indikator, i.targets from roadmap_indicators i join architecture_periods ap on ap.id = i.period_id order by ap.start_year desc, i.sasaran, i.indikator",
+    "select i.id, ap.name as period, i.sasaran, i.inisiatif, i.indikator, i.targets from roadmap_indicators i join architecture_periods ap on ap.id = i.period_id where ($1::text is null or ap.name = $1) order by ap.start_year desc, i.sasaran, i.indikator",
+    [period],
   );
   return rows.map((r) => ({ id: r.id, period: r.period, sasaran: r.sasaran, inisiatif: r.inisiatif, indikator: r.indikator, targets: r.targets ?? {} }));
 }

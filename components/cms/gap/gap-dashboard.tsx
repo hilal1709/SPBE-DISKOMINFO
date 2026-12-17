@@ -1,4 +1,5 @@
 "use client";
+import { usePeriodChange } from "@/components/cms/use-period-change";
 import { useEffect, useMemo, useState } from "react";
 import { Download04Icon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
@@ -57,6 +58,7 @@ export function GapDashboard({ initial, periods, canExport, canManage }: { initi
   const opd = useOpd();
   const router = useRouter();
   const [period, setPeriod] = useState(initial.period);
+  const { changePeriod } = usePeriodChange(setPeriod);
   const [pd, setPd] = useState<string[]>([]);
   const [focus, setFocus] = useState<ChainStage | null>(null);
   const [show, setShow] = useState<Show>("kurang");
@@ -132,7 +134,7 @@ export function GapDashboard({ initial, periods, canExport, canManage }: { initi
     <Reveal className="grid gap-5">
       <FilterBar
         filters={[
-          { label: "Periode", required: true, options: periods.periods, value: period, onChange: (v) => (setPeriod(v), setFocus(null)) },
+          { label: "Periode", required: true, options: periods.periods, value: period, onChange: (v) => (changePeriod(v), setFocus(null)) },
           { label: "Perangkat Daerah", wide: true, multiple: true, searchable: true, options: opd.all(period).map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd },
         ]}
         actions={

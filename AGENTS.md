@@ -41,8 +41,15 @@ Untuk pekerjaan besar atau saat konteks produk/arsitektur dibutuhkan, baca ketig
 - `.kiro/steering/structure.md` — struktur repo dan batas tanggung jawab layer.
 - `.kiro/steering/tech.md` — stack dan pola implementasi; utamakan source/config saat ini jika ada perbedaan versi.
 
-Gunakan skills berikut saat tugasnya relevan:
+## Penggunaan skill otomatis
 
+Pada setiap tugas di proyek ini, pilih dan gunakan semua skill yang relevan tanpa menunggu pengguna menyebut namanya. Baca `SKILL.md` masing-masing sebelum menerapkannya. Gabungkan beberapa skill bila tugas mencakup lebih dari satu bidang.
+
+Jika pengguna mengetik `/graphify`, baca dan ikuti instruksi Graphify sebelum melakukan hal lain.
+
+- `~/.codex/skills/graphify/SKILL.md` — telusuri arsitektur, alur kode, relasi antarfile, dan dampak perubahan. Jika `graphify-out/` tersedia, mulai dari graf yang ada lalu verifikasi temuan terhadap kode terkini.
+- `~/.agents/skills/impeccable/SKILL.md` — gunakan saat merancang, mengubah, atau meninjau UI/UX portal dan CMS. Periksa aksesibilitas, tampilan responsif, dan konsistensi dengan `docs/design-system.md`.
+- `~/.codex/skills/ponytail/SKILL.md` — gunakan pada setiap tugas pemrograman, termasuk perbaikan bug, refaktor, dan peninjauan kode. Pilih perubahan paling sederhana yang memenuhi kebutuhan dan pertahankan validasi, keamanan, serta pengujian yang relevan.
 - `.agents/skills/spbe-development/SKILL.md` — pengembangan fitur dan pola domain SPBE.
 - `.agents/skills/supabase-workflow/SKILL.md` — PostgreSQL, query, transaksi, migrasi, dan pemeriksaan Supabase. Isinya memuat snapshot bertanggal; verifikasi fakta dinamis sebelum dipakai.
 

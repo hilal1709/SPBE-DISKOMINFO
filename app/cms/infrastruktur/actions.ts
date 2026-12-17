@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, opdCode, periodName, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestInfrastruktur as suggest, type InfrastrukturSuggestion } from "@/lib/ai/infrastruktur-suggest";
-import { assertPeriodWritable, can, currentActor } from "@/lib/access";
+import { assertPeriodReadable, assertPeriodWritable, can, currentActor, periodScope } from "@/lib/access";
 import { listAplikasi } from "@/lib/aplikasi/cms-repo";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
@@ -105,7 +105,7 @@ export async function getInfrastrukturReviews(id: string) {
   if (!isValid(idSchema, id)) return [];
   const actor = await currentActor();
   const current = await repo.getInfrastruktur(id);
-  if (!current || !can.read(actor, current.opdId)) return [];
+  if (!current || !can.read(actor, current.opdId, current.period)) return [];
   return repo.getReviews(id);
 }
 
@@ -115,6 +115,7 @@ export async function listInfraOptions(opd: string, period: string): Promise<Act
     arg(opdCode, opd);
     arg(periodName, period);
     const actor = await currentActor();
+    assertPeriodReadable(actor, period);
     const locked = can.lockedOpd(actor);
     if (locked && (await opdIdOf(opd)) !== locked) throw new Error("Anda hanya dapat melihat data OPD Anda.");
     if (!period) return { ok: true, data: { infra: [], aplikasi: [], data: [], probis: [] } };
@@ -126,8 +127,10 @@ export async function listInfraOptions(opd: string, period: string): Promise<Act
 
 export async function suggestInfrastruktur(input: { name: string; opd: string; jenis?: InfraJenis | null; note?: string; period?: string }): Promise<ActionResult<InfrastrukturSuggestion>> {
   try {
-    await assertAiQuota((await currentActor()).id);
+    const actor = await currentActor();
+    await assertAiQuota(actor.id);
     assertAiInput(input);
+    if (input.period) assertPeriodReadable(actor, input.period);
     if (input.name.trim().length < 2) throw new Error("Isi nama komponen terlebih dahulu.");
     const [raiSet, deps] = await Promise.all([rai.loadSet(), input.period ? repo.dependencyOptions(input.opd, input.period) : Promise.resolve({ infra: [] })]);
     const data = await suggest({ name: input.name.trim(), opd: input.opd, jenis: input.jenis, note: input.note?.trim() }, refResolver(raiSet)(input.period), deps.infra);
@@ -137,9 +140,9 @@ export async function suggestInfrastruktur(input: { name: string; opd: string; j
   }
 }
 
-/** Komponen, aplikasi, data & probis tervalidasi seluruh periode (kode, nama, OPD) untuk mencocokkan kolom relasi saat impor. */
-async function dependencyRefs(): Promise<{ infra: DepRef[]; aplikasi: DepRef[]; data: DepRef[]; probis: DepRef[] }> {
-  const [infra, aplikasi, data, probis] = await Promise.all([repo.listInfrastruktur(), listAplikasi(), listData(), listProbis({ statuses: ["approved"] })]);
+/** Komponen, aplikasi, data & probis tervalidasi sesuai cakupan periode (kode, nama, OPD) untuk mencocokkan kolom relasi saat impor. */
+async function dependencyRefs(period: string | null): Promise<{ infra: DepRef[]; aplikasi: DepRef[]; data: DepRef[]; probis: DepRef[] }> {
+  const [infra, aplikasi, data, probis] = await Promise.all([repo.listInfrastruktur({ period }), listAplikasi({ period }), listData({ period }), listProbis({ period, statuses: ["approved"] })]);
   return {
     infra: infra.map((i) => ({ code: i.code, name: i.name, opd: i.opdCode, period: i.period })),
     aplikasi: aplikasi.map((a) => ({ code: a.code, name: a.name, opd: a.opdCode, period: a.period })),
@@ -152,7 +155,8 @@ async function importContext(codes: string[]) {
   const actor = await currentActor();
   if (!can.import(actor)) throw new Error("Peran Anda tidak dapat mengimpor infrastruktur.");
   const locked = can.lockedOpd(actor);
-  const [lockedOpd, existing, options, resolver, deps] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes), periods.periodOptions(), raiFor(), dependencyRefs()]);
+  const period = periodScope(actor);
+  const [lockedOpd, existing, options, resolver, deps] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, period), periods.cmsPeriodOptions(actor), raiFor(), dependencyRefs(period)]);
   return { actor, ctx: { existing, lockedOpd, periods: options, raiFor: resolver, ...deps } };
 }
 

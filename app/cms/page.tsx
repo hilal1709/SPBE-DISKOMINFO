@@ -1,5 +1,5 @@
 import { CmsHome } from "@/components/cms/cms-home";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, cmsViewPeriod, currentActor, opdScope } from "@/lib/access";
 import { aplikasiSummary } from "@/lib/aplikasi/cms-repo";
 import { dataSummary } from "@/lib/data/cms-repo";
 import { infrastrukturSummary } from "@/lib/infrastruktur/cms-repo";
@@ -12,15 +12,16 @@ import { cmsSummary } from "@/lib/probis/repo";
 export default async function CmsPage() {
   const actor = await currentActor();
   const scope = opdScope(actor);
+  const period = cmsViewPeriod(actor);
   const [probis, layanan, data, aplikasi, infrastruktur, keamanan, rencana, gaps] = await Promise.all([
-    cmsSummary(scope),
-    layananSummary(scope),
-    dataSummary(scope),
-    aplikasiSummary(scope),
-    infrastrukturSummary(scope),
-    keamananSummary(scope),
-    can.manageRencana(actor) ? rencanaSummary().catch(() => null) : null,
-    can.manageRencana(actor) ? gapSummary().catch(() => null) : null,
+    cmsSummary(scope, period),
+    layananSummary(scope, period),
+    dataSummary(scope, period),
+    aplikasiSummary(scope, period),
+    infrastrukturSummary(scope, period),
+    keamananSummary(scope, period),
+    can.manageRencana(actor) ? rencanaSummary(period).catch(() => null) : null,
+    can.manageRencana(actor) ? gapSummary(period).catch(() => null) : null,
   ]);
   // Aktivitas terbaru gabungan semua domain.
   const recent = [

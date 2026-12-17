@@ -48,12 +48,12 @@ export function SampleBanner({
       action={
         canClear && (
           <Button size="sm" variant={confirm ? "destructive" : "outline"} loading={pending} onClick={() => (confirm ? clear() : setConfirm(true))} onBlur={() => setConfirm(false)}>
-            {confirm ? "Yakin hapus semua?" : "Hapus data contoh"}
+            {confirm ? "Yakin hapus di semua periode?" : "Hapus contoh semua periode"}
           </Button>
         )
       }
     >
-      {[probis && `${formatNumber(probis)} probis`, layanan && `${formatNumber(layanan)} layanan`, data && `${formatNumber(data)} data`, aplikasi && `${formatNumber(aplikasi)} aplikasi`, infrastruktur && `${formatNumber(infrastruktur)} infrastruktur`, keamanan && `${formatNumber(keamanan)} kegiatan keamanan`, rencana && `${formatNumber(rencana)} peta rencana`, gap && `${formatNumber(gap)} temuan gap`].filter(Boolean).join(", ") || formatNumber(count)} contoh sedang tampil di CMS dan portal. Hapus sebelum mengimpor data asli.
+      {[probis && `${formatNumber(probis)} probis`, layanan && `${formatNumber(layanan)} layanan`, data && `${formatNumber(data)} data`, aplikasi && `${formatNumber(aplikasi)} aplikasi`, infrastruktur && `${formatNumber(infrastruktur)} infrastruktur`, keamanan && `${formatNumber(keamanan)} kegiatan keamanan`, rencana && `${formatNumber(rencana)} peta rencana`, gap && `${formatNumber(gap)} temuan gap`].filter(Boolean).join(", ") || formatNumber(count)} contoh pada periode ini.
     </Banner>
   );
 }

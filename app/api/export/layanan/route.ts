@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { forbidden, xlsxResponse } from "@/lib/export/xlsx-response";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, cmsViewPeriod, currentActor, opdScope } from "@/lib/access";
 import { listLayanan } from "@/lib/layanan/cms-repo";
 import { ral } from "@/lib/layanan/ral";
 import { metodeLabel, targetLabel } from "@/lib/layanan/reference";
@@ -9,10 +9,10 @@ import { reviewLabel } from "@/lib/probis/reference";
 import { refResolver } from "@/lib/reference/versioned";
 
 /** Ekspor layanan dalam format kolom template "Domain Arsitektur Layanan.xlsx" (+ periode & status). */
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
   if (!actor || !can.export(actor)) return forbidden();
-  const [rows, ralSet, rabSet] = await Promise.all([listLayanan({ opdId: opdScope(actor) }), ral.loadSet(), rab.loadSet()]);
+  const [rows, ralSet, rabSet] = await Promise.all([listLayanan({ opdId: opdScope(actor), period: cmsViewPeriod(actor, new URL(request.url).searchParams.get("period")) }), ral.loadSet(), rab.loadSet()]);
   const ralFor = refResolver(ralSet);
   const rabFor = refResolver(rabSet);
 

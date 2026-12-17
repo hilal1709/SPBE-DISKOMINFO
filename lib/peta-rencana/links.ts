@@ -31,11 +31,11 @@ export const PUBLIC_LINKS_SQL = `(select coalesce(jsonb_agg(jsonb_build_object('
 export type LinkInput = { domain: DomainKey; code: string };
 
 /** Kode entri tervalidasi yang ada di salah satu domain (impor): [{domain, code, period}]. */
-export async function resolveLinkCodes(codes: string[]): Promise<{ domain: DomainKey; code: string; period: string }[]> {
+export async function resolveLinkCodes(codes: string[], period: string | null): Promise<{ domain: DomainKey; code: string; period: string }[]> {
   if (!codes.length) return [];
   const sql = domainKeys.map((d) => `select '${d}'::text as domain, t.code, ap.name as period from ${TABLES[d]} t
-     join architecture_periods ap on ap.id = t.period_id where t.status = 'approved' and t.code = any($1)`).join(" union all ");
-  const { rows } = await db().query(sql, [codes]);
+     join architecture_periods ap on ap.id = t.period_id where t.status = 'approved' and t.code = any($1) and ($2::text is null or ap.name = $2)`).join(" union all ");
+  const { rows } = await db().query(sql, [codes, period]);
   return rows;
 }
 

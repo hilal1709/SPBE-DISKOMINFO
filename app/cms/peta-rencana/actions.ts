@@ -5,7 +5,7 @@ import { arg, editOptions, idSchema, importRows, isValid, opdCode, periodName, u
 import { domainKeys, type DomainKey } from "@/lib/domains";
 import * as links from "@/lib/peta-rencana/links";
 import { z } from "zod";
-import { assertPeriodWritable, can, currentActor, type Actor } from "@/lib/access";
+import { assertPeriodReadable, assertPeriodWritable, can, currentActor, periodScope, type Actor } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import * as repo from "@/lib/peta-rencana/cms-repo";
 import { parseLinkLines, readUpload, validateRows, type RencanaImportResult, type RencanaImportRow } from "@/lib/peta-rencana/import";
@@ -32,7 +32,7 @@ async function assertRencanaWritable(actor: Actor, id: string) {
 }
 
 async function assertIndicatorWritable(actor: Actor, id: string) {
-  const record = (await repo.listIndicatorsCms()).find((r) => r.id === id);
+  const record = (await repo.listIndicatorsCms(periodScope(actor))).find((r) => r.id === id);
   if (!record) throw new Error("Indikator tidak ditemukan.");
   assertPeriodWritable(actor, record.period);
 }
@@ -68,7 +68,7 @@ const linkArgs = z.object({ period: periodName, domain: z.enum(domainKeys, "Data
 export async function rencanaLinkOptions(period: string, domain: DomainKey, opd: string | null): Promise<ActionResult<{ code: string; name: string; opd: string }[]>> {
   try {
     const args = arg(linkArgs, { period, domain, opd });
-    await manager();
+    assertPeriodReadable(await manager(), args.period);
     return { ok: true, data: await links.linkOptions(args.period, args.domain, args.opd || null) };
   } catch (error) {
     return fail(error);
@@ -79,7 +79,7 @@ export async function rencanaLinkOptions(period: string, domain: DomainKey, opd:
 export async function relatedRencana(domain: DomainKey, code: string, period: string): Promise<ActionResult<links.RelatedPlan[]>> {
   try {
     const args = arg(z.object({ period: periodName, domain: z.enum(domainKeys, "Data tidak valid."), code: z.string().trim().min(1).max(60) }), { period, domain, code });
-    await currentActor();
+    assertPeriodReadable(await currentActor(), args.period);
     return { ok: true, data: await links.relatedPlans(args.domain, args.code, args.period) };
   } catch (error) {
     return fail(error);
@@ -104,14 +104,7 @@ export async function deferRencana(id: string): Promise<ActionResult<{ newId: st
   try {
     arg(idSchema, id);
     const actor = await manager();
-    const current = await assertRencanaWritable(actor, id);
-    const nextYear = current.year + 1;
-    const endYear = Number(current.period.split(/[–-]/)[1]);
-    const next = nextYear <= endYear ? current.period : (await periods.periodOptions()).periods.find((p) => {
-      const [start, end] = p.split(/[–-]/).map(Number);
-      return nextYear >= start && nextYear <= end;
-    });
-    if (next) assertPeriodWritable(actor, next);
+    await assertRencanaWritable(actor, id);
     const data = await repo.deferRencana(id, actor);
     refresh();
     return { ok: true, data };
@@ -140,7 +133,8 @@ async function importContext(rows: { code?: unknown; tautanRaw?: unknown }[]) {
   const actor = await manager();
   const codes = rows.map((r) => r.code).filter((c): c is string => typeof c === "string" && !!c);
   const linkCodes = [...new Set(rows.flatMap((r) => parseLinkLines(typeof r.tautanRaw === "string" ? r.tautanRaw : null).map((l) => l.code)))].slice(0, 20000);
-  const [existing, options, found, muatan] = await Promise.all([repo.existingCodes(codes), periods.periodOptions(), links.resolveLinkCodes(linkCodes), muatanBookSafe()]);
+  const period = periodScope(actor);
+  const [existing, options, found, muatan] = await Promise.all([repo.existingCodes(codes, period), periods.cmsPeriodOptions(actor), links.resolveLinkCodes(linkCodes, period), muatanBookSafe()]);
   const byKey = new Map<string, DomainKey[]>();
   for (const f of found) byKey.set(`${f.period}|${f.code}`, [...(byKey.get(`${f.period}|${f.code}`) ?? []), f.domain]);
   return { actor, ctx: { existing, periods: options, muatan, linkDomains: (period: string, code: string) => byKey.get(`${period}|${code}`) ?? [] } };

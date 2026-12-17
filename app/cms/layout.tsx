@@ -6,7 +6,8 @@ import { SampleBanner } from "@/components/cms/sample-banner";
 import { AiModeProvider } from "@/components/cms/ai-mode";
 import { OpdScope } from "@/components/opd/opd-scope";
 import { MuatanScope } from "@/components/peta-rencana/muatan-scope";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, cmsViewPeriod, currentActor, opdScope, periodScope } from "@/lib/access";
+import { cmsPeriodOptions } from "@/lib/probis/periods";
 import { cmsBadges } from "@/lib/cms/badges";
 import { opdCodeOf } from "@/lib/probis/repo";
 import { noIndex } from "@/lib/seo";
@@ -25,12 +26,20 @@ export default function CmsLayout({ children }: { children: React.ReactNode }) {
 async function CmsFrame({ children }: { children: React.ReactNode }) {
   const actor = await currentActor();
   const scope = opdScope(actor);
-  const [opdCode, badges] = await Promise.all([actor.opdId ? opdCodeOf(actor.opdId).catch(() => null) : null, cmsBadges(scope).catch(() => null)]);
+  const period = periodScope(actor);
+  const [opdCode, badges, options] = await Promise.all([
+    actor.opdId ? opdCodeOf(actor.opdId).catch(() => null) : null,
+    cmsBadges(scope, cmsViewPeriod(actor)).catch(() => null),
+    cmsPeriodOptions(actor),
+  ]);
   const n = (domain: keyof NonNullable<typeof badges>) => badges?.[domain] ?? { submitted: undefined, verified: undefined, samples: 0 };
   const [probis, layanan, data, aplikasi, infrastruktur, keamanan, rencana, gaps] = (["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan", "rencana", "gap"] as const).map(n);
   const samples = probis.samples + layanan.samples + data.samples + aplikasi.samples + infrastruktur.samples + keamanan.samples + rencana.samples + gaps.samples;
   const user: CmsUser = {
     name: actor.name,
+    period,
+    periodOptions: options,
+    inactivePeriod: !!period && period !== actor.activePeriod,
     role: actor.role,
     perms: actor.perms,
     roleLabel: actor.roleName,
@@ -53,9 +62,9 @@ async function CmsFrame({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <CmsShell user={user} notice={samples && can.managePeriods(actor) ? <SampleBanner count={samples} probis={probis.samples} layanan={layanan.samples} data={data.samples} aplikasi={aplikasi.samples} infrastruktur={infrastruktur.samples} keamanan={keamanan.samples} rencana={rencana.samples} gap={gaps.samples} canClear={can.managePeriods(actor)} /> : null}>
+    <CmsShell user={user} notice={samples && can.managePeriods(actor) ? <SampleBanner count={samples} probis={probis.samples} layanan={layanan.samples} data={data.samples} aplikasi={aplikasi.samples} infrastruktur={infrastruktur.samples} keamanan={keamanan.samples} rencana={rencana.samples} gap={gaps.samples} canClear={actor.role === "superadmin"} /> : null}>
       <AiModeProvider gemini={!!process.env.GEMINI_API_KEY}>
-        <OpdScope><MuatanScope>{children}</MuatanScope></OpdScope>
+        <OpdScope period={period}><MuatanScope>{children}</MuatanScope></OpdScope>
       </AiModeProvider>
     </CmsShell>
   );

@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, opdCode, periodName, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestLayanan as suggest, type LayananSuggestion } from "@/lib/ai/layanan-suggest";
-import { assertPeriodWritable, can, currentActor } from "@/lib/access";
+import { assertPeriodReadable, assertPeriodWritable, can, currentActor, periodScope } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import * as repo from "@/lib/layanan/cms-repo";
@@ -102,7 +102,7 @@ export async function getLayananReviews(id: string) {
   if (!isValid(idSchema, id)) return [];
   const actor = await currentActor();
   const current = await repo.getLayanan(id);
-  if (!current || !can.read(actor, current.opdId)) return [];
+  if (!current || !can.read(actor, current.opdId, current.period)) return [];
   return repo.getReviews(id);
 }
 
@@ -112,6 +112,7 @@ export async function listProbisOptions(opd: string, period: string): Promise<Ac
     arg(opdCode, opd);
     arg(periodName, period);
     const actor = await currentActor();
+    assertPeriodReadable(actor, period);
     if (!opd || !period) return { ok: true, data: [] };
     // Operator terkunci OPD hanya boleh melihat probis OPD-nya (termasuk draf), sama seperti opsi dependensi domain lain.
     const locked = can.lockedOpd(actor);
@@ -124,8 +125,10 @@ export async function listProbisOptions(opd: string, period: string): Promise<Ac
 
 export async function suggestLayanan(input: { name: string; opd: string; note?: string; period?: string }): Promise<ActionResult<LayananSuggestion>> {
   try {
-    await assertAiQuota((await currentActor()).id);
+    const actor = await currentActor();
+    await assertAiQuota(actor.id);
     assertAiInput(input);
+    if (input.period) assertPeriodReadable(actor, input.period);
     if (!input.opd) throw new Error("Pilih Perangkat Daerah dulu agar saran sesuai urusannya.");
     if (input.name.trim().length < 3) throw new Error("Isi nama layanan terlebih dahulu.");
     const { ralFor, rabFor } = await refsFor();
@@ -135,16 +138,17 @@ export async function suggestLayanan(input: { name: string; opd: string; note?: 
   }
 }
 
-/** Probis seluruh periode (kode, nama, OPD) untuk mencocokkan kolom "← Proses Bisnis" saat impor. */
-async function probisRefs(): Promise<ProbisRef[]> {
-  return (await listProbis()).map((p) => ({ code: p.code, name: p.name, opd: p.opdCode, period: p.period }));
+/** Probis sesuai cakupan periode (kode, nama, OPD) untuk mencocokkan kolom "← Proses Bisnis" saat impor. */
+async function probisRefs(period: string | null): Promise<ProbisRef[]> {
+  return (await listProbis({ period })).map((p) => ({ code: p.code, name: p.name, opd: p.opdCode, period: p.period }));
 }
 
 async function importContext(codes: string[]) {
   const actor = await currentActor();
   if (!can.import(actor)) throw new Error("Peran Anda tidak dapat mengimpor data.");
   const locked = can.lockedOpd(actor);
-  const [lockedOpd, existing, options, refs, probis] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes), periods.periodOptions(), refsFor(), probisRefs()]);
+  const period = periodScope(actor);
+  const [lockedOpd, existing, options, refs, probis] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, period), periods.cmsPeriodOptions(actor), refsFor(), probisRefs(period)]);
   return { actor, ctx: { existing, lockedOpd, periods: options, ...refs, probis } };
 }
 

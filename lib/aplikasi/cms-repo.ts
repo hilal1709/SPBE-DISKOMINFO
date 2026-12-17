@@ -1,3 +1,4 @@
+import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
@@ -130,10 +131,11 @@ const toRecord = (r: Row): AplikasiRecord => ({
 });
 
 /** Daftar aplikasi sesuai cakupan: operator hanya OPD-nya; `statuses` opsional. */
-async function loadListAplikasi({ opdId, statuses }: { opdId?: string | null; statuses?: readonly string[] } = {}) {
+async function loadListAplikasi({ opdId, period, statuses }: { opdId?: string | null; period?: string | null; statuses?: readonly string[] } = {}) {
   const where: string[] = [];
   const params: unknown[] = [];
   if (opdId) where.push(`a.opd_id = $${params.push(opdId)}`);
+  if (period) where.push(`ap.name = $${params.push(period)}`);
   if (statuses?.length) where.push(`a.status::text = any($${params.push(statuses)})`);
   const { rows } = await db().query<Row>(`${SELECT} ${where.length ? `where ${where.join(" and ")}` : ""} order by a.updated_at desc`, params);
   return rows.map(toRecord);
@@ -153,16 +155,15 @@ export async function getReviews(id: string): Promise<ProbisReview[]> {
 }
 
 /** Ringkasan beranda CMS untuk aplikasi dalam cakupan pengguna. */
-async function loadAplikasiSummary(opdId: string | null) {
-  const scope = opdId ? "where a.opd_id = $1" : "";
-  const params = opdId ? [opdId] : [];
+async function loadAplikasiSummary(opdId: string | null, period: string | null) {
+  const { scope, recentScope, params } = summaryScope("a", opdId, period);
   const [counts, flags, recent] = await Promise.all([
     db().query(`select a.status::text as status, count(*)::int as n from applications a ${scope} group by 1`, params),
     db().query(`select count(*) filter (where a.is_sample)::int as samples, count(*) filter (where a.raa_review)::int as review from applications a ${scope}`, params),
     db().query(
       `select vh.id, vh.actor_name, vh.to_status::text, vh.note, vh.created_at, coalesce(a.name, vh.record_name, '(record terhapus)') as name, vh.event
        from validation_history vh left join applications a on a.id = vh.application_id
-       where (vh.application_id is not null or vh.domain = 'aplikasi') ${opdId ? "and coalesce(a.opd_id, vh.record_opd_id) = $1" : ""}
+       where (vh.application_id is not null or vh.domain = 'aplikasi') and ${recentScope}
        order by vh.created_at desc limit 8`,
       params,
     ),
@@ -427,9 +428,9 @@ export function importRows(rows: (AplikasiValues & { code?: string | null })[], 
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[]) {
+export async function existingCodes(codes: string[], period: string | null) {
   if (!codes.length) return new Set<string>();
-  const { rows } = await db().query("select a.code, ap.name as period from applications a join architecture_periods ap on ap.id = a.period_id where a.code = any($1)", [codes]);
+  const { rows } = await db().query("select a.code, ap.name as period from applications a join architecture_periods ap on ap.id = a.period_id where a.code = any($1) and ($2::text is null or ap.name = $2)", [codes, period]);
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }
 

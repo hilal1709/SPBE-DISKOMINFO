@@ -227,13 +227,13 @@ export function RefManager({
           </Banner>
         ) : activePeriod ? (
           <Banner variant="info" label="Edit langsung" dismissible={false}>
-            Perubahan berlaku untuk periode aktif {activePeriod}.
+            Perubahan berlaku untuk periode {activePeriod}.
           </Banner>
         ) : editsActivePeriod ? (
           <Banner variant="info" label="Terbit" dismissible={false}>
             {hasActiveVersion
-              ? "Pilih versi yang dipakai periode aktif untuk mengedit langsung."
-              : <>Tetapkan versi untuk periode aktif di <b>Periode Arsitektur</b> untuk mengedit langsung.</>}
+              ? "Pilih versi yang dipakai periode terpilih untuk mengedit langsung."
+              : <>Tetapkan versi untuk periode terpilih di <b>Periode Arsitektur</b> untuk mengedit langsung.</>}
           </Banner>
         ) : (
           <Banner variant="info" label="Terbit" dismissible={false}>
@@ -342,7 +342,7 @@ export function RefManager({
             <DialogDescription>
               {confirm === "publish"
                 ? editsActivePeriod
-                  ? "Versi terbit tersedia di Periode Arsitektur. Edit langsung tersedia saat versi dipakai periode aktif."
+                  ? "Versi terbit tersedia di Periode Arsitektur. Edit langsung tersedia saat versi dipakai periode terpilih."
                   : "Setelah terbit, kode dan induk tidak bisa diubah lagi. Versi lalu bisa dipakai periode di halaman Periode Arsitektur."
                 : `Seluruh ${t.ref} di draf ini dihapus. Tindakan ini tidak bisa dibatalkan.`}
             </DialogDescription>
@@ -466,7 +466,7 @@ function NodeDialog({
             {nameOnly
               ? "Versi terbit: hanya koreksi nama. Buat versi baru untuk mengubah kode atau induk."
               : draft ? "Kode dan induk menentukan posisi entri di pohon referensi."
-                : "Perubahan langsung berlaku pada periode aktif."}
+                : "Perubahan langsung berlaku pada periode terpilih."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">

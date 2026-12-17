@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import type { Actor } from "@/lib/permissions";
+import { can, type Actor } from "@/lib/permissions";
 import { cached, TAGS } from "@/lib/cache";
 import { getDb } from "@/lib/db";
 import { makeRabIndex, type RabIndex, type RabLevel, type RabNode, type RabSet, type RabStatus } from "@/lib/probis/rab-index";
@@ -7,7 +7,7 @@ import { lockPeriodReferences } from "./period-lock";
 
 /**
  * Referensi berversi (server saja) — dipakai RAB (proses bisnis), RAL (layanan), RAD (data), RAA (aplikasi), dan RAI (infrastruktur).
- * Tiap periode memakai satu versi. Revisi langsung RAB/RAI memakai versi khusus periode aktif.
+ * Tiap periode memakai satu versi. Revisi langsung RAB/RAI memakai versi khusus periode yang disunting.
  */
 
 export type RefKind = "rab" | "ral" | "rad" | "raa" | "rai";
@@ -120,13 +120,15 @@ export function makeVersionedRef(cfg: Config) {
     }
   }
 
-  async function listVersions(): Promise<VersionInfo[]> {
+  async function listVersions(period: string | null = null): Promise<VersionInfo[]> {
     const { rows } = await db().query(
       `select v.id, v.name, v.note, v.status, b.name as based_on, v.created_at, v.published_at,
               (select count(*)::int from ${R} r where r.version_id = v.id) as nodes,
-              coalesce((select array_agg(ap.name order by ap.start_year) from architecture_periods ap where ap.${P} = v.id), '{}') as periods
+              coalesce((select array_agg(ap.name order by ap.start_year) from architecture_periods ap where ap.${P} = v.id and ($1::text is null or ap.name = $1)), '{}') as periods
        from ${V} v left join ${V} b on b.id = v.based_on
+       ${cfg.activePeriodEdits ? `where $1::text is null or not v.is_period_revision or exists (select 1 from architecture_periods ap where ap.${P} = v.id and ap.name = $1)` : ""}
        order by v.created_at`,
+      [period],
     );
     return rows.map((r) => ({
       id: r.id,
@@ -141,12 +143,12 @@ export function makeVersionedRef(cfg: Config) {
     }));
   }
 
-  async function versionNodes(versionId: string): Promise<ManagedNode[]> {
+  async function versionNodes(versionId: string, period: string | null = null): Promise<ManagedNode[]> {
     // Hitung pemakaian sekali untuk seluruh tabel pemakai (bukan subquery OR per node yang memindai tabel tiap node).
     const { rows } = await db().query(
       `with usage as (
          select ref, count(*)::int as n from (
-           ${referenceUsers.flatMap(({ table, columns }) => columns.map((column) => `select ${column} as ref from ${table}`)).join(" union all ")}
+           ${referenceUsers.flatMap(({ table, columns }) => columns.map((column) => `select ${column} as ref from ${table} where ($2::text is null or period_id = (select id from architecture_periods where name = $2))`)).join(" union all ")}
          ) u where ref is not null group by ref)
        select r.id, r.code, r.name, r.level, r.status, r.parent_id, p.code as parent, o.code as origin_code, coalesce(usage.n, 0) as used
        from ${R} r
@@ -154,7 +156,7 @@ export function makeVersionedRef(cfg: Config) {
        left join ${R} o on o.id = r.origin_id
        left join usage on usage.ref = r.id
        where r.version_id = $1 order by r.code`,
-      [versionId],
+      [versionId, period],
     );
     return rows.map((r) => ({
       id: r.id,
@@ -169,8 +171,10 @@ export function makeVersionedRef(cfg: Config) {
     }));
   }
 
-  async function versionChanges(versionId: string): Promise<RefChange[]> {
-    const { rows } = await db().query(`select id, action, before, after, actor_name, created_at from ${C} where version_id = $1 order by created_at desc limit 200`, [versionId]);
+  async function versionChanges(versionId: string, period: string | null = null): Promise<RefChange[]> {
+    const { rows } = await db().query(`select id, action, before, after, actor_name, created_at from ${C}
+      where version_id = $1 and ($2::text is null or after->>'periode' is null or after->>'periode' = $2)
+      order by created_at desc limit 200`, [versionId, period]);
     return rows.map((r) => ({ id: r.id, action: r.action, before: r.before, after: r.after, actorName: r.actor_name, createdAt: r.created_at.toISOString() }));
   }
 
@@ -228,17 +232,18 @@ export function makeVersionedRef(cfg: Config) {
     return rows[0] as { id: string; code: string; name: string; level: number; status: RabStatus; parent_id: string | null; version_id: string; parent_code: string | null };
   }
 
-  async function editContext(client: PoolClient, versionId: string, expectedPeriod?: string) {
+  async function editContext(client: PoolClient, versionId: string, actor: Actor, expectedPeriod?: string) {
     if (cfg.activePeriodEdits) await lockPeriodReferences(client);
     const version = await versionOf(client, versionId, true);
     if (!cfg.activePeriodEdits || version.status === "draft") return { version, period: null };
 
     const { rows: [period] } = await client.query<{ id: string; name: string; version_id: string | null }>(
       `select id, name, ${P} as version_id from architecture_periods
-       where is_active order by start_year desc limit 1 for update`,
+       where name = $1 and (is_active or $2::boolean) for update`,
+      [expectedPeriod ?? null, can.managePeriods(actor) && !!expectedPeriod && expectedPeriod === actor.selectedPeriod],
     );
     if (!period || period.version_id !== versionId || period.name !== expectedPeriod) {
-      throw new Error(`Edit langsung hanya tersedia pada versi ${L} periode aktif. Muat ulang halaman.`);
+      throw new Error(`Edit langsung hanya tersedia pada versi ${L} periode aktif atau periode pilihan yang diizinkan. Muat ulang halaman.`);
     }
     return { version, period };
   }
@@ -347,7 +352,7 @@ export function makeVersionedRef(cfg: Config) {
   /** Memindah induk menggeser level node beserta turunannya (maksimal Level 5). */
   function updateNode(id: string, patch: { code?: string; name?: string; parentId?: string | null }, actor: Actor, expectedPeriod?: string) {
     return tx(async (client) => {
-      const { version, period } = await editContext(client, (await nodeOf(client, id)).version_id, expectedPeriod);
+      const { version, period } = await editContext(client, (await nodeOf(client, id)).version_id, actor, expectedPeriod);
       let node = await nodeOf(client, id);
       const name = patch.name?.trim();
       const code = patch.code?.trim().toUpperCase();
@@ -418,7 +423,7 @@ export function makeVersionedRef(cfg: Config) {
 
   function addNode(versionId: string, parentId: string | null, code: string, name: string, actor: Actor, expectedPeriod?: string) {
     return tx(async (client) => {
-      const { version, period } = await editContext(client, versionId, expectedPeriod);
+      const { version, period } = await editContext(client, versionId, actor, expectedPeriod);
       if (!period && version.status !== "draft") throw new Error(`Tambah ${L} hanya di versi draf.`);
       const clean = code.trim().toUpperCase();
       if (!CODE.test(clean)) throw new Error(`Format kode harus seperti ${cfg.codeExample}.`);
@@ -441,7 +446,7 @@ export function makeVersionedRef(cfg: Config) {
 
   function setNodeStatus(id: string, status: RabStatus, actor: Actor, expectedPeriod?: string) {
     return tx(async (client) => {
-      const { version, period } = await editContext(client, (await nodeOf(client, id)).version_id, expectedPeriod);
+      const { version, period } = await editContext(client, (await nodeOf(client, id)).version_id, actor, expectedPeriod);
       const node = await nodeOf(client, id);
       if (!period && version.status !== "draft") throw new Error(`Status ${L} diubah lewat versi draf baru.`);
       if (node.status === status) return { versionId: version.id };

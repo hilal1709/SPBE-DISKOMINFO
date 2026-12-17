@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import { NIL_UUID } from "@/lib/constants";
-import { can, type Actor } from "@/lib/permissions";
+import { can, periodScope, type Actor } from "@/lib/permissions";
 import type { DomainKey } from "@/lib/domains";
 import type { SubmissionStatus } from "@/lib/types";
 
@@ -16,10 +16,11 @@ export async function findEditableRecords(db: Pick<Pool, "query">, actor: Actor,
        ${domain === "infrastruktur" || domain === "keamanan" ? "t.kind" : "null::text"} as kind
      from ${tables[domain]} t join opd o on o.id=t.opd_id left join opd_periods op on op.opd_id=o.id and op.period_id=t.period_id join architecture_periods p on p.id=t.period_id
      where ($1::uuid is null or t.opd_id=$1)
+       and ($4::text is null or p.name = $4)
        and ($2::boolean or t.status::text in ('draft','rejected'))
        and (t.code ilike $3 escape '\\' or t.name ilike $3 escape '\\')
      order by t.updated_at desc, t.id limit 20`,
-    [scope, actor.perms.includes("editAny"), `%${query.replace(/[\\%_]/g, "\\$&")}%`],
+    [scope, actor.perms.includes("editAny"), `%${query.replace(/[\\%_]/g, "\\$&")}%`, periodScope(actor)],
   );
   return rows;
 }

@@ -1,4 +1,5 @@
 "use client";
+import { usePeriodChange } from "@/components/cms/use-period-change";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Add01Icon } from "@hugeicons/core-free-icons";
@@ -24,6 +25,7 @@ type Editing = { id: string | null; code: string; name: string; active: boolean;
 /** Nama dan keberlakuan Perangkat Daerah per periode arsitektur (SOTK berubah antarperiode). */
 export function OpdManager({ periods, period, rows, history }: { periods: PeriodRef[]; period: PeriodRef; rows: OpdPeriodRow[]; history: OpdHistoryRow[] }) {
   const router = useRouter();
+  const { changePeriod } = usePeriodChange((name) => router.replace(`/cms/pengaturan/opd?periode=${encodeURIComponent(name)}`));
   const [editing, setEditing] = useState<Editing | null>(null);
   const [mergeTarget, setMergeTarget] = useState("");
   const [confirmMerge, setConfirmMerge] = useState(false);
@@ -81,7 +83,7 @@ export function OpdManager({ periods, period, rows, history }: { periods: Period
         minWidth={640}
         actions={
           <>
-            <Select value={period.id} onValueChange={(id) => router.replace(`/cms/pengaturan/opd?periode=${encodeURIComponent(periods.find((p) => p.id === id)!.name)}`)}>
+            <Select value={period.id} onValueChange={(id) => changePeriod(periods.find((p) => p.id === id)!.name)}>
               <SelectTrigger className="w-40" aria-label="Periode">
                 <SelectValue />
               </SelectTrigger>

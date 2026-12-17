@@ -1,3 +1,4 @@
+import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
@@ -84,10 +85,11 @@ const toRecord = (r: Row): LayananRecord => ({
 });
 
 /** Daftar layanan sesuai cakupan: operator hanya OPD-nya; `statuses` opsional. */
-async function loadListLayanan({ opdId, statuses }: { opdId?: string | null; statuses?: readonly string[] } = {}) {
+async function loadListLayanan({ opdId, period, statuses }: { opdId?: string | null; period?: string | null; statuses?: readonly string[] } = {}) {
   const where: string[] = [];
   const params: unknown[] = [];
   if (opdId) where.push(`s.opd_id = $${params.push(opdId)}`);
+  if (period) where.push(`ap.name = $${params.push(period)}`);
   if (statuses?.length) where.push(`s.status::text = any($${params.push(statuses)})`);
   const { rows } = await db().query<Row>(`${SELECT} ${where.length ? `where ${where.join(" and ")}` : ""} order by s.updated_at desc`, params);
   return rows.map(toRecord);
@@ -107,16 +109,15 @@ export async function getReviews(id: string): Promise<ProbisReview[]> {
 }
 
 /** Ringkasan beranda CMS untuk layanan dalam cakupan pengguna. */
-async function loadLayananSummary(opdId: string | null) {
-  const scope = opdId ? "where s.opd_id = $1" : "";
-  const params = opdId ? [opdId] : [];
+async function loadLayananSummary(opdId: string | null, period: string | null) {
+  const { scope, recentScope, params } = summaryScope("s", opdId, period);
   const [counts, flags, recent] = await Promise.all([
     db().query(`select s.status::text as status, count(*)::int as n from services s ${scope} group by 1`, params),
     db().query(`select count(*) filter (where s.is_sample)::int as samples, count(*) filter (where s.ral_review)::int as review from services s ${scope}`, params),
     db().query(
       `select vh.id, vh.actor_name, vh.to_status::text, vh.note, vh.created_at, coalesce(s.name, vh.record_name, '(record terhapus)') as name, vh.event
        from validation_history vh left join services s on s.id = vh.service_id
-       where (vh.service_id is not null or vh.domain = 'layanan') ${opdId ? "and coalesce(s.opd_id, vh.record_opd_id) = $1" : ""}
+       where (vh.service_id is not null or vh.domain = 'layanan') and ${recentScope}
        order by vh.created_at desc limit 8`,
       params,
     ),
@@ -309,9 +310,9 @@ export function importRows(rows: (LayananValues & { code?: string | null })[], a
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[]) {
+export async function existingCodes(codes: string[], period: string | null) {
   if (!codes.length) return new Set<string>();
-  const { rows } = await db().query("select s.code, ap.name as period from services s join architecture_periods ap on ap.id = s.period_id where s.code = any($1)", [codes]);
+  const { rows } = await db().query("select s.code, ap.name as period from services s join architecture_periods ap on ap.id = s.period_id where s.code = any($1) and ($2::text is null or ap.name = $2)", [codes, period]);
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }
 

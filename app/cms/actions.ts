@@ -6,7 +6,7 @@ import { arg, idSchema, importOptions, importRows, isValid, noteSchema, refCode,
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import { suggestProbis as suggest, type ProbisSuggestion } from "@/lib/ai/probis-suggest";
-import { assertPeriodIdWritable, assertPeriodWritable, can, currentActor } from "@/lib/access";
+import { assertPeriodIdWritable, assertPeriodReadable, assertPeriodWritable, can, currentActor, opdScope, periodScope, type Actor } from "@/lib/access";
 import * as periods from "@/lib/probis/periods";
 import { readUpload, validateRows, type ImportResult, type ImportRow } from "@/lib/probis/import";
 import * as repo from "@/lib/probis/repo";
@@ -120,7 +120,7 @@ export async function getProbisReviews(id: string) {
   if (!isValid(idSchema, id)) return [];
   const actor = await currentActor();
   const current = await repo.getProbis(id);
-  if (!current || !can.read(actor, current.opdId)) return [];
+  if (!current || !can.read(actor, current.opdId, current.period)) return [];
   return repo.getReviews(id);
 }
 
@@ -130,7 +130,7 @@ export async function getProbisDiagram(id: string): Promise<ActionResult<repo.Pr
     arg(idSchema, id);
     const actor = await currentActor();
     const current = await repo.getProbis(id);
-    if (!current || !can.read(actor, current.opdId)) throw new Error("Probis tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
     return { ok: true, data: await repo.getProbisDiagram(id) };
   } catch (error) {
     return fail(error);
@@ -143,8 +143,8 @@ export async function getProbisHistory(id: string): Promise<ActionResult<repo.Pr
     arg(idSchema, id);
     const actor = await currentActor();
     const current = await repo.getProbis(id);
-    if (!current || !can.read(actor, current.opdId)) throw new Error("Probis tidak ditemukan.");
-    return { ok: true, data: await repo.probisHistory(current.code) };
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
+    return { ok: true, data: can.managePeriods(actor) ? await repo.probisHistory(current.code, opdScope(actor)) : [] };
   } catch (error) {
     return fail(error);
   }
@@ -157,7 +157,7 @@ export async function saveProbisDiagram(id: string, input: { xml: string; svg: s
     const { xml, svg } = arg(diagramInput, input);
     const actor = await currentActor();
     const current = await repo.getProbis(id);
-    if (!current || !can.read(actor, current.opdId)) throw new Error("Probis tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
     if (!can.edit(actor, current)) throw new Error("Diagram hanya dapat diubah saat probis masih draf atau dikembalikan.");
     const updatedAt = await repo.saveProbisDiagram(id, xml, svg, actor);
     refresh();
@@ -169,8 +169,10 @@ export async function saveProbisDiagram(id: string, input: { xml: string; svg: s
 
 export async function suggestProbis(input: { name: string; opd: string; note?: string; period?: string }): Promise<ActionResult<ProbisSuggestion>> {
   try {
-    await assertAiQuota((await currentActor()).id);
+    const actor = await currentActor();
+    await assertAiQuota(actor.id);
     assertAiInput(input);
+    if (input.period) assertPeriodReadable(actor, input.period);
     if (!input.opd) throw new Error("Pilih Perangkat Daerah dulu agar saran sesuai urusannya.");
     if (input.name.trim().length < 3) throw new Error("Isi nama proses bisnis terlebih dahulu.");
     const rab = (await rabFor())(input.period);
@@ -193,8 +195,8 @@ export async function previewImport(form: FormData): Promise<ActionResult<Import
     const locked = can.lockedOpd(actor);
     const [lockedOpd, existing, options, resolve] = await Promise.all([
       locked ? repo.opdCodeOf(locked) : null,
-      repo.existingCodes(upload.rows.map((r) => r.code).filter((c): c is string => !!c)),
-      periods.periodOptions(),
+      repo.existingCodes(upload.rows.map((r) => r.code).filter((c): c is string => !!c), periodScope(actor)),
+      periods.cmsPeriodOptions(actor),
       rabFor(),
     ]);
     return { ok: true, data: { file: upload.file, unsupported: upload.unsupported, rows: flagInactivePd(validateRows(upload.rows, { existing, lockedOpd, periods: options, rabFor: resolve })) } };
@@ -214,8 +216,8 @@ export async function commitImport(rows: ImportRow[], options: { status: "draft"
     const locked = can.lockedOpd(actor);
     const [lockedOpd, existing, periodList, resolve] = await Promise.all([
       locked ? repo.opdCodeOf(locked) : null,
-      repo.existingCodes(rows.map((r) => r.code).filter((c): c is string => !!c)),
-      periods.periodOptions(),
+      repo.existingCodes(rows.map((r) => r.code).filter((c): c is string => !!c), periodScope(actor)),
+      periods.cmsPeriodOptions(actor),
       rabFor(),
     ]);
     setPdBook(await opdBookSafe());
@@ -261,8 +263,8 @@ export async function createPeriod(start: number, end: number, importFrom?: stri
     arg(yearSchema, start);
     arg(yearSchema, end);
     if (importFrom) arg(idSchema, importFrom);
-    await periodAdmin();
-    const created = await periods.createPeriod(start, end, importFrom ? { periodId: importFrom } : undefined);
+    const actor = await periodAdmin();
+    const created = await periods.createPeriod(start, end, importFrom ? { periodId: importFrom } : undefined, periodScope(actor));
     refresh({ reference: true });
     return { ok: true, data: { name: created.name, copied: created.copied } };
   } catch (error) {
@@ -274,7 +276,7 @@ export async function setActivePeriod(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
     const actor = await periodAdmin();
-    await assertPeriodIdWritable(actor, id);
+    if (actor.role !== "superadmin") throw new Error("Hanya superadmin yang dapat mengaktifkan atau menghapus periode.");
     await periods.setActivePeriod(id);
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -287,7 +289,7 @@ export async function deletePeriod(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
     const actor = await periodAdmin();
-    await assertPeriodIdWritable(actor, id);
+    if (actor.role !== "superadmin") throw new Error("Hanya superadmin yang dapat mengaktifkan atau menghapus periode.");
     await periods.deletePeriod(id);
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -386,7 +388,11 @@ async function refAdmin(kind: RefKind) {
 
 const versionName = z.string("Data tidak valid.").trim().min(3, "Nama versi minimal 3 karakter.").max(120, "Nama versi maksimal 120 karakter.");
 const nodePatch = z.object({ code: refCode.optional(), name: refName.optional(), parentId: idSchema.nullable().optional() }).strict();
-const referencePeriod = z.string().trim().min(1).max(100).optional();
+function referencePeriod(actor: Actor, input?: string) {
+  const period = arg(z.string().trim().min(1).max(100).optional(), input);
+  if (period) assertPeriodWritable(actor, period);
+  return period;
+}
 
 const run = async <T,>(kind: RefKind, task: (ref: VersionedRef, actor: Awaited<ReturnType<typeof refAdmin>>) => Promise<T>): Promise<ActionResult<T>> => {
   try {
@@ -405,11 +411,11 @@ export async function createRefVersion(kind: RefKind, fromId: string, name: stri
 }
 
 export async function updateRefNode(kind: RefKind, id: string, patch: { code?: string; name?: string; parentId?: string | null }, period?: string) {
-  return run(kind, (ref, actor) => ref.updateNode(arg(idSchema, id), arg(nodePatch, patch), actor, arg(referencePeriod, period)));
+  return run(kind, (ref, actor) => ref.updateNode(arg(idSchema, id), arg(nodePatch, patch), actor, referencePeriod(actor, period)));
 }
 
 export async function addRefNode(kind: RefKind, versionId: string, parentId: string | null, code: string, name: string, period?: string) {
-  return run(kind, (ref, actor) => ref.addNode(arg(idSchema, versionId), arg(idSchema.nullable(), parentId), arg(refCode, code), arg(refName, name), actor, arg(referencePeriod, period)));
+  return run(kind, (ref, actor) => ref.addNode(arg(idSchema, versionId), arg(idSchema.nullable(), parentId), arg(refCode, code), arg(refName, name), actor, referencePeriod(actor, period)));
 }
 
 export async function deleteRefNode(kind: RefKind, id: string) {
@@ -419,7 +425,7 @@ export async function deleteRefNode(kind: RefKind, id: string) {
 export async function setRefNodeStatus(kind: RefKind, id: string, status: RabStatus, period?: string) {
   return run(kind, (ref, actor) => {
     if (status !== "berlaku" && status !== "tidak_berlaku") throw new Error("Status referensi tidak valid.");
-    return ref.setNodeStatus(arg(idSchema, id), status, actor, arg(referencePeriod, period));
+    return ref.setNodeStatus(arg(idSchema, id), status, actor, referencePeriod(actor, period));
   });
 }
 

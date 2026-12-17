@@ -42,7 +42,7 @@ export function AplikasiList({ rows, actor, periods }: { rows: AplikasiRecord[];
   const raas = useRaaSet();
   /** Nama RAA mengikuti versi RAA periode masing-masing aplikasi. */
   const raa = (code: string | null, period: string) => (code ? raas.forPeriod(period).label(code) : "—");
-  const { tab, setTab, period, setPeriod } = useListFilters();
+  const { tab, setTab, period, setPeriod } = useListFilters(actor);
   const [pd, setPd] = useState<string[]>([]);
   const [basis, setBasis] = useState<string[]>([]);
   const [owner, setOwner] = useState<string[]>([]);
@@ -94,7 +94,7 @@ export function AplikasiList({ rows, actor, periods }: { rows: AplikasiRecord[];
           ...(can.readAll(actor) ? [{ label: "Unit operasional", wide: true, multiple: true, searchable: true, options: opd.all().map((p) => ({ value: p.code, label: p.name })), values: pd, onValuesChange: setPd }] : []),
           { label: "Basis", multiple: true, options: basisOptions, values: basis, onValuesChange: setBasis },
           { label: "Kepemilikan", multiple: true, options: kepemilikanOptions, values: owner, onValuesChange: setOwner },
-          { label: "Periode", options: periods.periods, value: period, onChange: setPeriod },
+          ...(can.managePeriods(actor) ? [{ label: "Periode", options: periods.periods, value: period, onChange: setPeriod }] : []),
         ]}
       />
 
@@ -111,7 +111,7 @@ export function AplikasiList({ rows, actor, periods }: { rows: AplikasiRecord[];
           <>
             {can.export(actor) && (
               <Button asChild variant="outline">
-                <a href="/api/export/aplikasi">
+                <a href={`/api/export/aplikasi?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
                   Ekspor
                 </a>

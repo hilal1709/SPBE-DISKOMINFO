@@ -4,12 +4,12 @@ export type CmsListTab = "all" | "review" | SubmissionStatus;
 const tabs: readonly string[] = ["all", "review", "draft", "submitted", "verified", "approved", "rejected"];
 export const ALL_CMS_PERIODS = "__all";
 
-export function cmsListFilters(params: Pick<URLSearchParams, "get">): { tab: CmsListTab; period: string } {
+export function cmsListFilters(params: Pick<URLSearchParams, "get">, lockedPeriod: string | null = null, defaultPeriod = ALL_CMS_PERIODS): { tab: CmsListTab; period: string } {
   const tab = params.get("tab") ?? "all";
-  return { tab: tabs.includes(tab) ? tab as CmsListTab : "all", period: params.get("periode") || ALL_CMS_PERIODS };
+  return { tab: tabs.includes(tab) ? tab as CmsListTab : "all", period: lockedPeriod ?? (params.get("periode") || defaultPeriod) };
 }
 
-/** Antrean pemeriksaan mencakup semua periode; daftar juga demikian kecuali difilter eksplisit. */
+/** Cocokkan periode yang dipilih, termasuk opsi semua periode. */
 export function matchesCmsPeriod(recordPeriod: string, selectedPeriod: string) {
   return selectedPeriod === ALL_CMS_PERIODS || recordPeriod === selectedPeriod;
 }

@@ -1,7 +1,7 @@
 "use server";
 import { arg, editOptions, idSchema, isValid, noteSchema, periodName } from "@/lib/security/schemas";
 import { z } from "zod";
-import { assertPeriodWritable, can, currentActor, opdScope, type Actor } from "@/lib/access";
+import { assertPeriodReadable, assertPeriodWritable, can, currentActor, opdScope, type Actor } from "@/lib/access";
 import { chainCoverage, chainDetail, type ChainDetail, type ChainRow } from "@/lib/gap/chain";
 import { pack, type Packed } from "@/lib/pack";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
@@ -32,6 +32,7 @@ export async function chainAction(period: string): Promise<ActionResult<Packed<C
     arg(periodName, period);
     const actor = await currentActor();
     if (!can.viewGap(actor)) throw new Error("Anda tidak memiliki akses ke Gap Analysis.");
+    assertPeriodReadable(actor, period);
     return { ok: true, data: pack(await chainCoverage(period, opdScope(actor))) };
   } catch (error) {
     return fail(error);
@@ -45,6 +46,7 @@ export async function chainDetailAction(period: string, code: string): Promise<A
     arg(z.string().trim().min(1).max(64), code);
     const actor = await currentActor();
     if (!can.viewGap(actor)) throw new Error("Anda tidak memiliki akses ke Gap Analysis.");
+    assertPeriodReadable(actor, period);
     return { ok: true, data: await chainDetail(period, opdScope(actor), code) };
   } catch (error) {
     return fail(error);
@@ -57,6 +59,7 @@ export async function gapRecordsAction(period: string) {
     arg(periodName, period);
     const actor = await currentActor();
     if (!can.viewGap(actor)) throw new Error("Anda tidak memiliki akses ke Gap Analysis.");
+    assertPeriodReadable(actor, period);
     return { ok: true as const, data: await repo.listGaps(period, opdScope(actor)) };
   } catch (error) {
     return fail(error);

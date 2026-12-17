@@ -25,6 +25,9 @@ export default async function PeriodPage() {
   return (
     <PeriodManager
       periods={periods}
+      selectedPeriod={actor.selectedPeriod}
+      canManageAll={actor.role === "superadmin"}
+      editableRefs={(["rab", "ral", "rad", "raa", "rai"] as const).filter((kind) => can.manageReference(actor, kind))}
       min={MIN_SPAN}
       max={MAX_SPAN}
       versions={{ rab: published(rabVersions), ral: published(ralVersions), rad: published(radVersions), raa: published(raaVersions), rai: published(raiVersions) }}

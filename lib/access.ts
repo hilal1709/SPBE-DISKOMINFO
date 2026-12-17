@@ -1,3 +1,4 @@
+import { readPeriodChoice } from "@/lib/cms/session-period";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { auth } from "@/auth";
@@ -47,28 +48,35 @@ export const sessionActor = cache(async (): Promise<Actor | null> => {
 export const currentActor = cache(async (): Promise<Actor> => {
   const session = await auth();
   const pool = getDb();
-  const active = pool ? (await pool.query<{ name: string }>("select name from architecture_periods where is_active order by start_year desc limit 1")).rows[0]?.name : undefined;
+  const login = session?.user.period;
+  const choice = await readPeriodChoice(session?.user.sid);
+  const periods = pool ? (await pool.query<{ name: string; is_active: boolean }>(
+    "select name, is_active from architecture_periods where is_active or name in ($1, $2) order by start_year desc",
+    [login ?? null, choice ?? null],
+  )).rows : [];
+  const active = periods.find((p) => p.is_active)?.name;
+  const selected = [choice, login].find((name) => name && (!pool || periods.some((p) => p.name === name))) ?? active;
   if (session?.user) {
     const actor = await sessionActor();
     // Sesi dicabut (sandi diganti/di-reset, akun nonaktif) → masuk ulang. Sandi sementara → semua halaman & server action
     // CMS terkunci sampai sandi diganti. redirect() juga berlaku dari server action (fail() meneruskannya).
     if (!actor) redirect("/login?pesan=sesi");
     if (actor.mustChangePassword) redirect("/akun/sandi");
-    if (pool && !active && actor.role !== "superadmin") throw new Error("Periode aktif belum ditetapkan.");
-    return { ...actor, activePeriod: active };
+    if (pool && !active && !can.managePeriods(actor)) throw new Error("Periode aktif belum ditetapkan.");
+    return { ...actor, activePeriod: active, selectedPeriod: can.managePeriods(actor) ? selected : login ?? active };
   }
   if (authRequired) throw new Error("Sesi berakhir. Silakan masuk kembali.");
   const access = (await roleAccess("superadmin"))!;
-  return { id: null, name: "Admin Diskominfo", role: "superadmin", roleName: "Superadmin (demo)", opdId: null, demo: true, perms: access.perms, activePeriod: active };
+  return { id: null, name: "Admin Diskominfo", role: "superadmin", roleName: "Superadmin (demo)", opdId: null, demo: true, perms: access.perms, activePeriod: active, selectedPeriod: selected };
 });
 
-export { can, assertPeriodWritable, reviewTeam, stageOf, stageStatus, reviewTarget, type Actor, type Permission, type ReviewDomain, type ReviewStage } from "@/lib/permissions";
+export { can, cmsViewPeriod, periodScope, canReadPeriod, assertPeriodReadable, assertPeriodWritable, reviewTeam, stageOf, stageStatus, reviewTarget, type Actor, type Permission, type ReviewDomain, type ReviewStage } from "@/lib/permissions";
 
 /** Cakupan OPD untuk query daftar: `null` = semua OPD, selain itu OPD pengguna (tanpa OPD → tidak ada baris). */
 export const opdScope = (actor: Actor): string | null => (can.readAll(actor) ? null : (actor.opdId ?? NIL_UUID));
 
 export async function assertPeriodIdWritable(actor: Actor, id: string) {
-  if (actor.role === "superadmin") return;
+  if (can.managePeriods(actor)) return;
   const pool = getDb();
   if (!pool) throw new Error("Database belum dikonfigurasi.");
   const { rows } = await pool.query<{ name: string }>("select name from architecture_periods where id = $1", [id]);

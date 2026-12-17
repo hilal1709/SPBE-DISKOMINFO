@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestKeamanan as suggest, type KeamananSuggestion } from "@/lib/ai/keamanan-suggest";
-import { assertPeriodWritable, can, currentActor } from "@/lib/access";
+import { assertPeriodWritable, can, currentActor, periodScope } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import * as repo from "@/lib/keamanan/cms-repo";
@@ -93,7 +93,7 @@ export async function getKeamananReviews(id: string) {
   if (!isValid(idSchema, id)) return [];
   const actor = await currentActor();
   const current = await repo.getKeamanan(id);
-  if (!current || !can.read(actor, current.opdId)) return [];
+  if (!current || !can.read(actor, current.opdId, current.period)) return [];
   return repo.getReviews(id);
 }
 
@@ -112,7 +112,7 @@ async function importContext(codes: string[]) {
   const actor = await currentActor();
   if (!can.import(actor)) throw new Error("Peran Anda tidak dapat mengimpor kegiatan keamanan.");
   const locked = can.lockedOpd(actor);
-  const [lockedOpd, existing, options] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes), periods.periodOptions()]);
+  const [lockedOpd, existing, options] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, periodScope(actor)), periods.cmsPeriodOptions(actor)]);
   return { actor, ctx: { existing, lockedOpd, periods: options } };
 }
 

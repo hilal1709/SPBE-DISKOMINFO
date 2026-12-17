@@ -1,3 +1,4 @@
+import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
@@ -119,10 +120,11 @@ const toRecord = (r: Row): InfrastrukturRecord => ({
 });
 
 /** Daftar komponen sesuai cakupan: operator hanya OPD-nya; `statuses` opsional. */
-async function loadListInfrastruktur({ opdId, statuses }: { opdId?: string | null; statuses?: readonly string[] } = {}) {
+async function loadListInfrastruktur({ opdId, period, statuses }: { opdId?: string | null; period?: string | null; statuses?: readonly string[] } = {}) {
   const where: string[] = [];
   const params: unknown[] = [];
   if (opdId) where.push(`i.opd_id = $${params.push(opdId)}`);
+  if (period) where.push(`ap.name = $${params.push(period)}`);
   if (statuses?.length) where.push(`i.status::text = any($${params.push(statuses)})`);
   const { rows } = await db().query<Row>(`${SELECT} ${where.length ? `where ${where.join(" and ")}` : ""} order by i.updated_at desc`, params);
   return rows.map(toRecord);
@@ -142,16 +144,15 @@ export async function getReviews(id: string): Promise<ProbisReview[]> {
 }
 
 /** Ringkasan beranda CMS untuk infrastruktur dalam cakupan pengguna. */
-async function loadInfrastrukturSummary(opdId: string | null) {
-  const scope = opdId ? "where i.opd_id = $1" : "";
-  const params = opdId ? [opdId] : [];
+async function loadInfrastrukturSummary(opdId: string | null, period: string | null) {
+  const { scope, recentScope, params } = summaryScope("i", opdId, period);
   const [counts, flags, recent] = await Promise.all([
     db().query(`select i.status::text as status, count(*)::int as n from infrastructures i ${scope} group by 1`, params),
     db().query(`select count(*) filter (where i.is_sample)::int as samples, count(*) filter (where i.rai_review)::int as review from infrastructures i ${scope}`, params),
     db().query(
       `select vh.id, vh.actor_name, vh.to_status::text, vh.note, vh.created_at, coalesce(i.name, vh.record_name, '(record terhapus)') as name, vh.event
        from validation_history vh left join infrastructures i on i.id = vh.infrastructure_id
-       where (vh.infrastructure_id is not null or vh.domain = 'infrastruktur') ${opdId ? "and coalesce(i.opd_id, vh.record_opd_id) = $1" : ""}
+       where (vh.infrastructure_id is not null or vh.domain = 'infrastruktur') and ${recentScope}
        order by vh.created_at desc limit 8`,
       params,
     ),
@@ -391,9 +392,9 @@ export function importRows(rows: (InfrastrukturValues & { code?: string | null }
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[]) {
+export async function existingCodes(codes: string[], period: string | null) {
   if (!codes.length) return new Set<string>();
-  const { rows } = await db().query("select i.code, ap.name as period from infrastructures i join architecture_periods ap on ap.id = i.period_id where i.code = any($1)", [codes]);
+  const { rows } = await db().query("select i.code, ap.name as period from infrastructures i join architecture_periods ap on ap.id = i.period_id where i.code = any($1) and ($2::text is null or ap.name = $2)", [codes, period]);
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }
 

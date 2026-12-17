@@ -22,7 +22,7 @@ const TABS: ProbisTab[] = ["all", "review", "draft", "submitted", "verified", "a
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 const list = (v: string | string[] | undefined) => one(v).split(",").filter(Boolean);
 
-export function parseProbisParams(params: Record<string, string | string[] | undefined>): ProbisView {
+export function parseProbisParams(params: Record<string, string | string[] | undefined>, lockedPeriod: string | null = null, defaultPeriod = ALL_CMS_PERIODS): ProbisView {
   const tab = one(params.tab) as ProbisTab;
   const page = Number.parseInt(one(params.hal), 10);
   const key = one(params.urut);
@@ -32,7 +32,7 @@ export function parseProbisParams(params: Record<string, string | string[] | und
     pd: list(params.pd),
     rab1: list(params.rab1),
     diagram: diagram === "ada" || diagram === "belum" ? diagram : "",
-    period: one(params.periode) || ALL_CMS_PERIODS,
+    period: lockedPeriod ?? (one(params.periode) || defaultPeriod),
     q: one(params.q).slice(0, 100),
     page: Number.isFinite(page) && page > 1 ? Math.min(page, 10_000) - 1 : 0,
     sort: key ? { key, dir: one(params.arah) === "desc" ? -1 : 1 } : null,
@@ -46,7 +46,7 @@ export function probisParams(view: ProbisView) {
   if (view.pd.length) out.set("pd", view.pd.join(","));
   if (view.rab1.length) out.set("rab1", view.rab1.join(","));
   if (view.diagram) out.set("diagram", view.diagram);
-  if (view.period !== ALL_CMS_PERIODS) out.set("periode", view.period);
+  out.set("periode", view.period);
   if (view.q.trim()) out.set("q", view.q.trim());
   if (view.page > 0) out.set("hal", String(view.page + 1));
   if (view.sort) {

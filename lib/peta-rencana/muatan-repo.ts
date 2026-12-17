@@ -32,8 +32,8 @@ export async function listMuatan(): Promise<MuatanDef[]> {
 export const muatanBookSafe = async () => muatanBook(await listMuatan());
 
 /** Jumlah kegiatan per muatan (menentukan boleh tidaknya dihapus). */
-export async function muatanUsage(): Promise<Record<string, number>> {
-  const { rows } = await db().query("select muatan, count(*)::int as n from roadmap_items group by muatan");
+export async function muatanUsage(period: string | null): Promise<Record<string, number>> {
+  const { rows } = await db().query("select muatan, count(*)::int as n from roadmap_items where ($1::text is null or period_id = (select id from architecture_periods where name = $1)) group by muatan", [period]);
   return Object.fromEntries(rows.map((r) => [r.muatan, r.n]));
 }
 

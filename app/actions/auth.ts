@@ -1,5 +1,6 @@
 "use server";
 
+import { clearPeriodChoice } from "@/lib/cms/session-period";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
 
@@ -35,5 +36,6 @@ export async function login(_prev: string | undefined, formData: FormData) {
 }
 
 export async function logout() {
+  await clearPeriodChoice();
   await signOut({ redirectTo: "/" });
 }

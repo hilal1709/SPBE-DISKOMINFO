@@ -1,15 +1,15 @@
 import * as XLSX from "xlsx";
 import { forbidden, xlsxResponse } from "@/lib/export/xlsx-response";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, cmsViewPeriod, currentActor, opdScope } from "@/lib/access";
 import { listProbis } from "@/lib/probis/repo";
 import { loadRabSet, rabResolver } from "@/lib/probis/rab";
 import { reviewLabel, statusLabel } from "@/lib/probis/reference";
 
 /** Ekspor probis dalam format kolom template "Domain Arsitektur Proses Bisnis.xlsx" (+ status & periode). */
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
   if (!actor || !can.export(actor)) return forbidden();
-  const rows = await listProbis({ opdId: opdScope(actor) });
+  const rows = await listProbis({ opdId: opdScope(actor), period: cmsViewPeriod(actor, new URL(request.url).searchParams.get("period")) });
   const rabFor = rabResolver(await loadRabSet());
 
   const header = [

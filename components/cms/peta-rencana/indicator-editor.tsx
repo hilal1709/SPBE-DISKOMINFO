@@ -1,4 +1,5 @@
 "use client";
+import { usePeriodChange } from "@/components/cms/use-period-change";
 import { useMemo, useState, useTransition } from "react";
 import { Add01Icon, Delete02Icon, FloppyDiskIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
@@ -24,6 +25,7 @@ type Draft = Omit<RencanaIndicator, "id" | "inisiatif"> & { id?: string; inisiat
 /** Indikator sasaran dan target per tahun (tabel "Target Indikator Peta Rencana"), diubah lewat dialog. */
 export function IndicatorEditor({ rows, periods, canManage }: { rows: RencanaIndicator[]; periods: PeriodOptions; canManage: boolean }) {
   const [period, setPeriod] = useState(periods.active);
+  const { changePeriod } = usePeriodChange(setPeriod);
   const [draft, setDraft] = useState<Draft | null>(null);
   const visible = useMemo(() => rows.filter((r) => r.period === period), [rows, period]);
   const years = [...new Set([...yearsOf(period), ...visible.flatMap((r) => Object.keys(r.targets))])].sort();
@@ -32,7 +34,7 @@ export function IndicatorEditor({ rows, periods, canManage }: { rows: RencanaInd
 
   return (
     <Reveal className="grid gap-4">
-      <FilterBar filters={[{ label: "Periode", required: true, options: periods.periods, value: period, onChange: setPeriod }]} actions={undefined} />
+      <FilterBar filters={[{ label: "Periode", required: true, options: periods.periods, value: period, onChange: changePeriod }]} actions={undefined} />
       {visible.length ? (
         <DataTable
           title={`Periode ${period}`}

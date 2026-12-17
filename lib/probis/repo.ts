@@ -1,3 +1,4 @@
+import { summaryScope } from "@/lib/cms/summary-scope";
 import { randomUUID } from "node:crypto";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { PoolClient } from "pg";
@@ -66,10 +67,11 @@ const toRecord = (r: Row): ProbisRecord => ({
 });
 
 /** Daftar probis sesuai cakupan: operator hanya OPD-nya; `statuses` opsional. */
-export async function listProbis({ opdId, statuses }: { opdId?: string | null; statuses?: readonly string[] } = {}) {
+export async function listProbis({ opdId, period, statuses }: { opdId?: string | null; period?: string | null; statuses?: readonly string[] } = {}) {
   const where: string[] = [];
   const params: unknown[] = [];
   if (opdId) where.push(`pb.opd_id = $${params.push(opdId)}`);
+  if (period) where.push(`ap.name = $${params.push(period)}`);
   if (statuses?.length) where.push(`pb.status::text = any($${params.push(statuses)})`);
   const { rows } = await db().query<Row>(`${SELECT} ${where.length ? `where ${where.join(" and ")}` : ""} order by pb.updated_at desc`, params);
   return rows.map(toRecord);
@@ -168,7 +170,12 @@ export const probisPage = cached(loadProbisPage, "probis/repo:probisPage", [TAGS
 
 /** Ada probis sama sekali dalam cakupan pengguna (untuk keadaan kosong tabel CMS). */
 export const hasProbis = cached(
-  async (opdId: string | null) => (await db().query(`select exists (select 1 from process_businesses ${opdId ? "where opd_id = $1" : ""}) as found`, opdId ? [opdId] : [])).rows[0].found as boolean,
+  async (opdId: string | null, period: string | null) => (await db().query(
+    `select exists (select 1 from process_businesses pb
+      where ($1::uuid is null or pb.opd_id = $1)
+        and ($2::text is null or pb.period_id = (select id from architecture_periods where name = $2))) as found`,
+    [opdId, period],
+  )).rows[0].found as boolean,
   "probis/repo:hasProbis",
   [TAGS.content],
 );
@@ -205,15 +212,14 @@ async function loadApproved(): Promise<{ rows: Probis[]; sample: boolean }> {
 }
 
 /** Ringkasan beranda CMS: jumlah per status dan aktivitas terbaru dalam cakupan pengguna. */
-async function loadCmsSummary(opdId: string | null) {
-  const scope = opdId ? "where pb.opd_id = $1" : "";
-  const params = opdId ? [opdId] : [];
+async function loadCmsSummary(opdId: string | null, period: string | null) {
+  const { scope, recentScope, params } = summaryScope("pb", opdId, period);
   const counts = await db().query(`select pb.status::text as status, count(*)::int as n from process_businesses pb ${scope} group by 1`, params);
   const recent = await db().query(
     `select pr.id, pr.actor_name, pr.from_status::text, pr.to_status::text, pr.note, pr.created_at, pb.id as probis_id,
             coalesce(pb.name, pr.record_name, '(record terhapus)') as name, pr.event
      from probis_reviews pr left join process_businesses pb on pb.id = pr.process_business_id
-     ${opdId ? "where coalesce(pb.opd_id, pr.record_opd_id) = $1" : ""}
+     where ${recentScope}
      order by pr.created_at desc limit 8`,
     params,
   );
@@ -355,15 +361,15 @@ export function updateProbis(id: string, v: ProbisValues, actor: Actor, submit: 
 export type ProbisHistoryItem = { id: string; period: string; name: string; opdName: string; status: SubmissionStatus; hasDiagram: boolean };
 
 /** Probis berkode sama di semua periode, urut waktu (nama bisa berubah antarperiode). */
-export async function probisHistory(code: string): Promise<ProbisHistoryItem[]> {
+export async function probisHistory(code: string, opdId: string | null): Promise<ProbisHistoryItem[]> {
   const { rows } = await db().query(
     `select pb.id, ap.name as period, pb.name, coalesce(op.name, o.name) as opd_name, pb.status::text as status, pb.bpmn_xml is not null as has_diagram
      from process_businesses pb
      join opd o on o.id = pb.opd_id
      join architecture_periods ap on ap.id = pb.period_id
      left join opd_periods op on op.opd_id = o.id and op.period_id = pb.period_id
-     where pb.code = $1 order by ap.start_year`,
-    [code],
+     where pb.code = $1 and ($2::uuid is null or pb.opd_id = $2) order by ap.start_year`,
+    [code, opdId],
   );
   return rows.map((r) => ({ id: r.id, period: r.period, name: r.name, opdName: r.opd_name, status: r.status, hasDiagram: r.has_diagram }));
 }
@@ -501,11 +507,11 @@ export function importRows(rows: (ProbisValues & { code?: string | null })[], ac
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[]) {
+export async function existingCodes(codes: string[], period: string | null) {
   if (!codes.length) return new Set<string>();
   const { rows } = await db().query(
-    "select pb.code, ap.name as period from process_businesses pb join architecture_periods ap on ap.id = pb.period_id where pb.code = any($1)",
-    [codes],
+    "select pb.code, ap.name as period from process_businesses pb join architecture_periods ap on ap.id = pb.period_id where pb.code = any($1) and ($2::text is null or ap.name = $2)",
+    [codes, period],
   );
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }

@@ -22,6 +22,7 @@ export async function decide(input: {
 }): Promise<{ to: SubmissionStatus; note: string | null }> {
   const { actor, domain, noun, record, decision } = input;
   assertPeriodWritable(actor, record.period);
+  if (!can.read(actor, record.opdId, record.period)) throw new Error("Data berada di luar cakupan OPD Anda.");
   const from = record.status;
   let note = input.note?.trim() || null;
   let to: SubmissionStatus;

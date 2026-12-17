@@ -3,7 +3,7 @@ import { decide, type Decision } from "@/lib/cms/workflow";
 import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, opdCode, periodName, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestData as suggest, type DataSuggestion } from "@/lib/ai/data-suggest";
-import { assertPeriodWritable, can, currentActor } from "@/lib/access";
+import { assertPeriodReadable, assertPeriodWritable, can, currentActor, periodScope } from "@/lib/access";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import { securityRefs } from "@/lib/keamanan/cms-repo";
@@ -103,7 +103,7 @@ export async function getDataReviews(id: string) {
   if (!isValid(idSchema, id)) return [];
   const actor = await currentActor();
   const current = await repo.getData(id);
-  if (!current || !can.read(actor, current.opdId)) return [];
+  if (!current || !can.read(actor, current.opdId, current.period)) return [];
   return repo.getReviews(id);
 }
 
@@ -113,6 +113,7 @@ export async function listDependencyOptions(opd: string, period: string): Promis
     arg(opdCode, opd);
     arg(periodName, period);
     const actor = await currentActor();
+    assertPeriodReadable(actor, period);
     const locked = can.lockedOpd(actor);
     if (locked && (await opdIdOf(opd)) !== locked) throw new Error("Anda hanya dapat melihat data OPD Anda.");
     if (!opd || !period) return { ok: true, data: { probis: [], layanan: [] } };
@@ -124,8 +125,10 @@ export async function listDependencyOptions(opd: string, period: string): Promis
 
 export async function suggestData(input: { name: string; opd: string; note?: string; period?: string }): Promise<ActionResult<DataSuggestion>> {
   try {
-    await assertAiQuota((await currentActor()).id);
+    const actor = await currentActor();
+    await assertAiQuota(actor.id);
     assertAiInput(input);
+    if (input.period) assertPeriodReadable(actor, input.period);
     if (!input.opd) throw new Error("Pilih Perangkat Daerah dulu agar saran sesuai urusannya.");
     if (input.name.trim().length < 3) throw new Error("Isi nama data terlebih dahulu.");
     const [radSet, rabSet] = await Promise.all([rad.loadSet(), rab.loadSet()]);
@@ -135,9 +138,9 @@ export async function suggestData(input: { name: string; opd: string; note?: str
   }
 }
 
-/** Probis & layanan seluruh periode (kode, nama, OPD) untuk mencocokkan kolom dependensi saat impor. */
-async function dependencyRefs(): Promise<{ probis: DepRef[]; layanan: DepRef[] }> {
-  const [probis, layanan] = await Promise.all([listProbis(), listLayanan()]);
+/** Probis & layanan sesuai cakupan periode (kode, nama, OPD) untuk mencocokkan kolom dependensi saat impor. */
+async function dependencyRefs(period: string | null): Promise<{ probis: DepRef[]; layanan: DepRef[] }> {
+  const [probis, layanan] = await Promise.all([listProbis({ period }), listLayanan({ period })]);
   return {
     probis: probis.map((p) => ({ code: p.code, name: p.name, opd: p.opdCode, period: p.period })),
     layanan: layanan.map((l) => ({ code: l.code, name: l.name, opd: l.opdCode, period: l.period })),
@@ -148,7 +151,8 @@ async function importContext(codes: string[]) {
   const actor = await currentActor();
   if (!can.import(actor)) throw new Error("Peran Anda tidak dapat mengimpor data.");
   const locked = can.lockedOpd(actor);
-  const [lockedOpd, existing, options, resolver, deps] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes), periods.periodOptions(), radFor(), dependencyRefs()]);
+  const period = periodScope(actor);
+  const [lockedOpd, existing, options, resolver, deps] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, period), periods.cmsPeriodOptions(actor), radFor(), dependencyRefs(period)]);
   return { actor, ctx: { existing, lockedOpd, periods: options, radFor: resolver, ...deps } };
 }
 

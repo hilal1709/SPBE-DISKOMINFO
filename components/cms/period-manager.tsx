@@ -33,11 +33,17 @@ const refs = {
 /** Kelola periode arsitektur: tambah (2–5 tahun), jadikan aktif, pilih versi RAB, RAL, RAD, RAA & RAI, hapus periode kosong. */
 export function PeriodManager({
   periods,
+  selectedPeriod,
+  canManageAll,
+  editableRefs,
   min,
   max,
   versions,
 }: {
   periods: Period[];
+  selectedPeriod?: string;
+  canManageAll: boolean;
+  editableRefs: RefKind[];
   min: number;
   max: number;
   /** Versi terbit yang bisa dipakai periode, per jenis referensi. */
@@ -46,8 +52,8 @@ export function PeriodManager({
   const last = periods.at(-1);
   const [start, setStart] = useState(String((last?.end ?? new Date().getFullYear() - 1) + 1));
   const [end, setEnd] = useState(String(Number(start) + 4));
-  /** Impor history: id periode sumber, atau "" bila periode baru dimulai kosong. Bawaan: periode aktif. */
-  const [importFrom, setImportFrom] = useState((periods.find((p) => p.active) ?? last)?.id ?? "");
+  /** Impor history: id periode sumber, atau "" bila periode baru dimulai kosong. Bawaan mengikuti pilihan sesi. */
+  const [importFrom, setImportFrom] = useState((periods.find((p) => p.name === selectedPeriod) ?? periods.find((p) => p.active) ?? last)?.id ?? "");
   const source = periods.find((p) => p.id === importFrom);
   const [fresh, setFresh] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -74,7 +80,7 @@ export function PeriodManager({
       toast.success(`Periode ${result.data.name} ditambahkan`, {
         description: copied
           ? `${formatNumber(copied)} data disalin beserta status dan riwayatnya.`
-          : "Jadikan aktif bila sudah mulai dipakai.",
+          : canManageAll ? "Jadikan aktif bila sudah mulai dipakai." : "Periode baru tersedia di daftar periode.",
       });
       setFresh(result.data.name);
       const next = Number(end) + 1;
@@ -86,7 +92,7 @@ export function PeriodManager({
     start_(async () => {
       const result = await setActivePeriod(p.id);
       if (!result.ok) return void toast.error(result.error);
-      toast.success(`Periode aktif: ${p.name}`, { description: "Form dan dashboard kini memakai periode ini secara bawaan." });
+      toast.success(`Periode aktif: ${p.name}`, { description: "Pilihan periode sesi Anda tetap sama." });
     });
 
   /** Pakai versi lain: RAB setiap probis / RAL setiap layanan periode ini dipetakan ulang otomatis. */
@@ -140,7 +146,7 @@ export function PeriodManager({
                 {(Object.keys(refs) as RefKind[]).map((kind) => (
                   <label key={kind} className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                     Versi {refs[kind].ref}
-                    <Select value={refs[kind].current(p) ?? undefined} onValueChange={(v) => changeVersion(kind, p, v)} disabled={pending}>
+                    <Select value={refs[kind].current(p) ?? undefined} onValueChange={(v) => changeVersion(kind, p, v)} disabled={pending || !editableRefs.includes(kind)}>
                       <SelectTrigger className="h-8 w-44 text-xs" aria-label={`Versi ${refs[kind].ref} periode ${p.name}`}>
                         <SelectValue placeholder="Pilih versi" />
                       </SelectTrigger>
@@ -153,7 +159,7 @@ export function PeriodManager({
                   </label>
                 ))}
               </div>
-              {!p.active && (
+              {canManageAll && !p.active && (
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" disabled={pending} onClick={() => activate(p)}>
                     Jadikan aktif

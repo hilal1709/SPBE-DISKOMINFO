@@ -15,21 +15,22 @@ const scoped: [BadgeDomain, string][] = [
   ["keamanan", "security_activities"],
 ];
 
-async function loadBadges(opdId: string | null): Promise<CmsBadges> {
+async function loadBadges(opdId: string | null, period: string | null): Promise<CmsBadges> {
   const pool = getDb();
   if (!pool) throw new Error("Database belum dikonfigurasi (DATABASE_URL).");
-  const where = opdId ? "where opd_id = $1" : "";
+  const inPeriod = "($2::text is null or period_id = (select id from architecture_periods where name = $2))";
+  const where = `where ($1::uuid is null or opd_id = $1) and ${inPeriod}`;
   const parts = [
     ...scoped.map(
       ([domain, table]) =>
         `select '${domain}', count(*) filter (where status::text = 'submitted')::int, count(*) filter (where status::text = 'verified')::int, count(*) filter (where is_sample)::int from ${table} ${where}`,
     ),
-    `select 'rencana', 0, 0, count(*) filter (where is_sample)::int from roadmap_items`,
-    `select 'gap', 0, 0, count(*) filter (where is_sample)::int from gap_analyses`,
+    `select 'rencana', 0, 0, count(*) filter (where is_sample)::int from roadmap_items where ${inPeriod}`,
+    `select 'gap', 0, 0, count(*) filter (where is_sample)::int from gap_analyses where ${inPeriod}`,
   ];
   const { rows } = await pool.query<{ domain: BadgeDomain; submitted: number; verified: number; samples: number }>(
     `select domain, submitted, verified, samples from (${parts.join(" union all ")}) b(domain, submitted, verified, samples)`,
-    opdId ? [opdId] : [],
+    [opdId, period],
   );
   return Object.fromEntries(rows.map(({ domain, ...n }) => [domain, n])) as CmsBadges;
 }

@@ -1,3 +1,5 @@
+import { currentActor, periodScope } from "@/lib/access";
+import type { RabSet } from "@/lib/probis/rab-index";
 import { RaaProvider } from "@/components/aplikasi/raa-context";
 import { RadProvider } from "@/components/data/rad-context";
 import { RaiProvider } from "@/components/infrastruktur/rai-context";
@@ -18,6 +20,12 @@ type Need = "rab" | "ral" | "rad" | "raa" | "rai" | "security";
  * agar halaman hanya menerima referensi yang dipakainya.
  */
 export async function ReferenceProviders({ need, children }: { need: Need[]; children: React.ReactNode }) {
+  const period = periodScope(await currentActor());
+  function scoped(set: RabSet): RabSet {
+    if (!period) return set;
+    const id = set.periodVersion[period] ?? set.activeVersion;
+    return { activeVersion: id, periodVersion: { [period]: id }, versions: set.versions.filter((v) => v.id === id) };
+  }
   const has = (n: Need) => need.includes(n);
   const [rab, ral, rad, raa, rai, security] = await Promise.all([
     has("rab") ? rabSetSafe() : null,
@@ -28,11 +36,11 @@ export async function ReferenceProviders({ need, children }: { need: Need[]; chi
     has("security") ? securityRefsSafe() : null,
   ]);
   let tree = children;
-  if (security) tree = <SecurityProvider refs={security}>{tree}</SecurityProvider>;
-  if (rai) tree = <RaiProvider set={rai}>{tree}</RaiProvider>;
-  if (raa) tree = <RaaProvider set={raa}>{tree}</RaaProvider>;
-  if (rad) tree = <RadProvider set={rad}>{tree}</RadProvider>;
-  if (ral) tree = <RalProvider set={ral}>{tree}</RalProvider>;
-  if (rab) tree = <RabProvider set={rab}>{tree}</RabProvider>;
+  if (security) tree = <SecurityProvider refs={period ? security.filter((r) => r.period === period) : security}>{tree}</SecurityProvider>;
+  if (rai) tree = <RaiProvider set={scoped(rai)}>{tree}</RaiProvider>;
+  if (raa) tree = <RaaProvider set={scoped(raa)}>{tree}</RaaProvider>;
+  if (rad) tree = <RadProvider set={scoped(rad)}>{tree}</RadProvider>;
+  if (ral) tree = <RalProvider set={scoped(ral)}>{tree}</RalProvider>;
+  if (rab) tree = <RabProvider set={scoped(rab)}>{tree}</RabProvider>;
   return tree;
 }

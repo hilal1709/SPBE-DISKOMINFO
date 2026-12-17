@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { forbidden, xlsxResponse } from "@/lib/export/xlsx-response";
-import { can, currentActor, opdScope } from "@/lib/access";
+import { can, cmsViewPeriod, currentActor, opdScope } from "@/lib/access";
 import { securityRefs } from "@/lib/keamanan/cms-repo";
 import { withSecurityLabels } from "@/lib/keamanan/link";
 import { listData } from "@/lib/data/cms-repo";
@@ -11,10 +11,10 @@ import { reviewLabel } from "@/lib/probis/reference";
 import { refResolver } from "@/lib/reference/versioned";
 
 /** Ekspor data dalam format kolom template "Domain Arsitektur Data dan Informasi.xlsx" (+ periode & status). */
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
   if (!actor || !can.export(actor)) return forbidden();
-  const [records, radSet, refs] = await Promise.all([listData({ opdId: opdScope(actor) }), rad.loadSet(), securityRefs()]);
+  const [records, radSet, refs] = await Promise.all([listData({ opdId: opdScope(actor), period: cmsViewPeriod(actor, new URL(request.url).searchParams.get("period")) }), rad.loadSet(), securityRefs()]);
   // Dependensi keamanan tertaut diekspor sebagai "kode nama" agar terbaca dan bisa diimpor ulang.
   const rows = withSecurityLabels(records, refs);
   const radFor = refResolver(radSet);
