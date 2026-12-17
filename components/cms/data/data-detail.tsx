@@ -72,6 +72,7 @@ export function DataDetail({ record, actor, onClose }: { record: DataRecord; act
           <DetailField label="Level 2" value={rad(record.rad2)} />
           <DetailField label="Level 3" value={rad(record.rad3)} />
           {record.radL4 && <DetailField label="Level 4" value={index.text(record.radL4) ?? "—"} />}
+          {record.radL5 && <DetailField label="Level 5" value={index.text(record.radL5) ?? "—"} />}
         </div>
       </DetailSection>
       <div className="grid gap-2 sm:grid-cols-2">

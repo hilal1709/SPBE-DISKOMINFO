@@ -2,6 +2,7 @@ import { summaryScope } from "@/lib/cms/summary-scope";
 import { randomUUID } from "node:crypto";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { PoolClient } from "pg";
+import { linkFormReference } from "@/lib/reference/link-form";
 import type { Actor } from "@/lib/access";
 import { can } from "@/lib/permissions";
 import { cached, TAGS } from "@/lib/cache";
@@ -327,7 +328,7 @@ async function insert(client: PoolClient, v: ProbisValues, actor: Actor, status:
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning id`,
     [finalCode, ...columns(v), ref.opd_id, ref.period_id, ref.rab_id, status, actor.id, status === "submitted" ? actor.id : null],
   );
-  await linkDeep(client, [rows[0].id]);
+  await linkFormReference(client, "rab", rows[0].id, v.rabL4, v.rabL5);
   await review(client, rows[0].id, actor, null, status, status === "submitted" ? "Diajukan" : "Draf dibuat");
   return rows[0].id as string;
 }
@@ -352,7 +353,7 @@ export function updateProbis(id: string, v: ProbisValues, actor: Actor, submit: 
        where id = $1`,
       [id, ...columns(v), ref.opd_id, ref.period_id, ref.rab_id, to, actor.id],
     );
-    await linkDeep(client, [id]);
+    await linkFormReference(client, "rab", id, v.rabL4, v.rabL5);
     if (to !== from) await review(client, id, actor, from, to, "Diajukan");
     return id;
   });

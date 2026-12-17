@@ -38,7 +38,7 @@ async function assertOpd(opdCode: string) {
 
 export async function saveAplikasi(input: AplikasiInput, options: { id?: string; submit: boolean }): Promise<ActionResult<{ id: string }>> {
   if (!isValid(saveOptions, options)) return { ok: false, error: "Data tidak valid." };
-  const parsed = makeAplikasiInput((await raaFor())(input.period)).safeParse(input);
+  const parsed = makeAplikasiInput((await raaFor())(input.period), { referencesOnly: true }).safeParse(input);
   if (!parsed.success) {
     const fields = Object.fromEntries(parsed.error.issues.toReversed().map((issue) => [String(issue.path[0]), issue.message]));
     return { ok: false, error: "Periksa kembali isian yang ditandai.", fields };

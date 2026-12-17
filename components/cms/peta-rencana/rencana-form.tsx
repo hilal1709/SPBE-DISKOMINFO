@@ -190,7 +190,7 @@ export function RencanaForm({ record, periods: { periods, active }, gap, history
               <Field data-field="sasaran" data-invalid={!!errors.sasaran || undefined}>
                 <FieldLabel htmlFor="sasaran">Sasaran strategis</FieldLabel>
                 <Select value={values.sasaran || undefined} onValueChange={pickSasaran}>
-                  <SelectTrigger id="sasaran" className="w-full [&>span]:truncate" aria-invalid={!!errors.sasaran || undefined}>
+                  <SelectTrigger id="sasaran" className="w-full" aria-invalid={!!errors.sasaran || undefined}>
                     <SelectValue placeholder="Pilih sasaran" />
                   </SelectTrigger>
                   <SelectContent className="max-w-[min(42rem,90vw)]">

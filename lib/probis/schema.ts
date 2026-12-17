@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RabIndex } from "./rab-index";
+import { rabFields } from "@/lib/reference/selection";
 
 const optionalText = z.string().trim().max(2000).optional().transform((v) => v || null);
 
@@ -7,7 +8,7 @@ const optionalText = z.string().trim().max(2000).optional().transform((v) => v |
  * Isian probis — kolom mengikuti template "Domain Arsitektur Proses Bisnis.xlsx".
  * Dibuat per versi RAB (versi milik periode tujuan); dipakai server action, impor, dan seed.
  */
-export function makeProbisInput(rab: RabIndex) {
+export function makeProbisInput(rab: RabIndex, { referencesOnly = false } = {}) {
   return z
     .object({
       opd: z.string().trim().min(1, "Pilih Perangkat Daerah").max(40),
@@ -28,13 +29,14 @@ export function makeProbisInput(rab: RabIndex) {
       ikuRealization: optionalText,
     })
     .superRefine((v, ctx) => {
-      // L4/L5: kode terdaftar harus turunan induknya; teks bebas hanya boleh selama referensi di bawah induk belum ada.
+      if (referencesOnly) return rabFields.validate(rab, v, ctx);
+      // Impor dan seed tetap mendukung teks bila belum ada referensi di bawah induk.
       const check = (value: string | null, parent: string | null, path: "rabL4" | "rabL5", level: number) => {
         if (!value) return;
         const known = rab.byCode.get(value);
         if (known && !rab.active(known)) {
           ctx.addIssue({ code: "custom", path: [path], message: `RAB Level ${level} ini sudah tidak berlaku` });
-        } else if ((known && (known.level !== level || known.parent !== parent)) || (!known && rab.children(parent).length)) {
+        } else if (known ? known.level !== level || known.parent !== parent : rab.children(parent).length) {
           ctx.addIssue({ code: "custom", path: [path], message: `Pilih RAB Level ${level} di bawah ${parent || "level di atasnya"}` });
         }
       };

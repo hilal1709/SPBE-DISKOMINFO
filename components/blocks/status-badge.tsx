@@ -58,7 +58,7 @@ const toneVariants: Record<string, "success" | "warning" | "info" | "accent" | "
 
 /** Badge kategori (komponen infrastruktur, kegiatan keamanan) berwarna sama dengan grafiknya. */
 export function ToneBadge({ tone, children }: { tone: string; children: React.ReactNode }) {
-  return <Badge variant={toneVariants[tone] ?? "muted"}>{children}</Badge>;
+  return <Badge variant={toneVariants[tone] ?? "muted"} className="h-auto min-h-5 max-w-full py-0 wrap-anywhere whitespace-normal">{children}</Badge>;
 }
 
 /** Badge status dengan warna semantik. Terima kode status atau label bebas. */

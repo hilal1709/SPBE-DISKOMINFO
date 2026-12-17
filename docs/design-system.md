@@ -104,7 +104,7 @@ components/
   loader.tsx     Loader bermerek (Lottie "loader", dengan versi SVG+CSS yang tampil sebelum JS termuat)
   blocks/        Pola tingkat aplikasi: StatCard, StatRow, FilterBar, MultiSelect, Segmented, Treemap, DataTable, DetailDialog,
                  StatusBadge, HeatTile, PageHeader, EmptyState, DashboardSkeleton, Banner, Gauge,
-                 RefPicker (pemilih RAB/RAL berjenjang; RabPicker = pembungkus RAB)
+                 RefPicker (pemilih RAB, RAL, RAD, RAA dan RAI berjenjang), RabPicker (pembungkus RAB)
   layout/        PublicShell, CmsShell, SidebarNav
   dashboards/    Dashboard domain portal publik
   portal/        Halaman portal lain (katalog, pengajuan, verifikasi, …)
@@ -124,7 +124,7 @@ Pola filter & tabel dashboard:
 - Navigasi CMS memakai menu besar (`NavGroup`) berisi sub-menu dengan keterangan satu baris dan lencana angka antrean; grup membuka otomatis bila berisi halaman aktif (GSAP). Keterangan menu aktif juga tampil di header halaman.
 - Referensi RAB dibaca dari database per versi: komponen klien memakai `useRab(period)` / `useRabSet()` (`components/probis/rab-context.tsx`), bukan impor JSON statis. RAB *tidak berlaku* disembunyikan dari isian baru dan diberi lencana pada data lama.
 - `Segmented` (`components/blocks/segmented.tsx`, shadcn ToggleGroup): pilihan tunggal berbentuk segmen, mis. status probis. Jangan membuat radio/segmen dari `<button>` manual.
-- `RabPicker` (`components/blocks/rab-picker.tsx`): pilih RAB Level 3 lewat pencarian; Level 1–2 terisi otomatis (chip hierarki beranimasi). Level 1/2 bisa dipilih dulu untuk mempersempit daftar.
+- `RefPicker` dan `useReferenceForm` melayani RAB, RAL, RAD, RAA, dan RAI. Cari kode atau nama hingga Level 5. Induk dan turunan aktif tunggal terisi otomatis. RAD, RAA, dan RAI juga menerima Level 2 tanpa anak. Level 4–5 opsional dan dinonaktifkan bila tidak ada pilihan aktif. Penghapusan teks lama memerlukan konfirmasi sebelum menyimpan.
 - Panel **Asisten AI** di form CMS: saran ditampilkan per item dengan tombol *Pakai* / *Pakai semua*; kolom yang terisi disorot sebentar (GSAP). Badge sumber: Gemini / Saran lokal.
 - Pratinjau impor: kartu hitungan (siap/peringatan/galat), tabel per baris dengan badge *Siap/Cek/Galat* dan catatan, baru disimpan setelah dikonfirmasi.
 - `DataTable`: `sortValue` per kolom (header jadi tombol sort), `hideable`/`defaultHidden` (menu "Kolom" — tampilkan hanya info inti secara default), `pageSize` (paginasi), `onRowClick` (baris membuka `DetailDialog`).

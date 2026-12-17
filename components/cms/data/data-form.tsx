@@ -9,12 +9,14 @@ import { AiMagicIcon, ArrowDown01Icon, CheckmarkCircle02Icon, SentIcon } from "@
 import { toast } from "sonner";
 import { listDependencyOptions, saveData, suggestData } from "@/app/cms/data/actions";
 import { Banner } from "@/components/blocks/banner";
-import { RefPicker, type RefLabels } from "@/components/blocks/ref-picker";
+import { useReferenceForm } from "@/components/reference/classification";
+import { radFields } from "@/lib/reference/selection";
+import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
 import { LinkPicker, type LinkOption } from "@/components/cms/link-picker";
-import { DeepRabField, SuggestItem, flash } from "@/components/cms/probis-form";
+import { SuggestItem, flash } from "@/components/cms/probis-form";
 import { ReviewBadge } from "@/components/cms/review-badge";
-import { useRad } from "@/components/data/rad-context";
+import { useRadSet } from "@/components/data/rad-context";
 import { Icon } from "@/components/icon";
 import { Illustration } from "@/components/illustrations/illustration";
 import { MOTION_OK, gsap, useGSAP } from "@/components/motion/gsap";
@@ -73,10 +75,8 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
   const opd = useOpd();
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, lockedOpd, active));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  /** Versi RAD mengikuti periode data. */
-  const rad = useRad(values.period);
+  const classification = useReferenceForm(radFields, useRadSet(), () => fromRecord(record, lockedOpd, active), radLabels);
+  const { values, setValues, errors, setErrors, index: rad } = classification;
   const [saving, startSaving] = useTransition();
   const [savingMode, setSavingMode] = useState<"draft" | "submit" | null>(null);
   const [done, setDone] = useState<{ submitted: boolean } | null>(null);
@@ -84,7 +84,8 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
 
   const [note, setNote] = useState("");
   const [thinking, startThinking] = useTransition();
-  const [suggestion, setSuggestion] = useState<DataSuggestion | null>(null);
+  const [response, setResponse] = useState<{ period: string; data: DataSuggestion } | null>(null);
+  const suggestion = response?.period === values.period ? response.data : null;
   const panel = useRef<HTMLDivElement>(null);
 
   // Pilihan dependensi mengikuti OPD wali + periode; nama entri tertaut disimpan agar chip tetap terbaca.
@@ -135,12 +136,13 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
         error: (e: Error) => e.message,
       });
       const result = await request;
-      if (result.ok) setSuggestion(result.data);
+      if (result.ok) setResponse({ period: values.period, data: result.data });
     });
   };
 
   const apply = <K extends keyof Values>(key: K, value: Values[K]) => {
-    set(key, value);
+    if (key === "rad" && typeof value === "string") classification.select(value);
+    else set(key, value);
     requestAnimationFrame(() => flash(field(key)));
   };
   const applyAll = () => {
@@ -155,7 +157,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
     toast.success("Semua saran diterapkan", { description: "Periksa kembali sebelum menyimpan." });
   };
 
-  const submit = (mode: "draft" | "submit") => {
+  const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
       const input = { ...values, interoperabel: values.interoperabel === "ya" ? true : values.interoperabel === "tidak" ? false : (undefined as unknown as boolean) } as DataInput;
@@ -169,7 +171,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
       }
       setDone({ submitted: mode === "submit" });
     });
-  };
+  });
 
   return (
     <Reveal className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
@@ -213,7 +215,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
-                  <Select value={values.period} onValueChange={(v) => (set("period", v), resetDeps())}>
+                  <Select value={values.period} onValueChange={(v) => (classification.changePeriod(v), setResponse(null), resetDeps())}>
                     <SelectTrigger id="period" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
@@ -272,32 +274,10 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
         <Card data-reveal>
           <CardHeader>
             <CardTitle as="h2" className="section-title">Klasifikasi RAD</CardTitle>
-            <CardDescription>Cukup pilih RAD Level 3; Level 1 dan 2 mengikuti kodenya.</CardDescription>
+            <CardDescription>Level induk terisi otomatis. Jika hanya ada satu turunan aktif, sistem ikut memilihnya.</CardDescription>
           </CardHeader>
           <CardContent>
-            <FieldGroup>
-              <Field data-field="rad" data-invalid={!!errors.rad || undefined} className="rounded-lg">
-                <FieldLabel htmlFor="rad">RAD Level 3</FieldLabel>
-                <RefPicker
-                  id="rad"
-                  index={rad}
-                  labels={radLabels}
-                  leafL2
-                  value={values.rad || null}
-                  onChange={(code) => {
-                    set("rad", code ?? "");
-                    // L4/L5 terdaftar yang bukan turunan RAD baru dikosongkan.
-                    if (rad.byCode.has(values.radL4) && rad.byCode.get(values.radL4)?.parent !== code) {
-                      set("radL4", "");
-                      set("radL5", "");
-                    }
-                  }}
-                  invalid={!!errors.rad}
-                />
-                <FieldError>{errors.rad}</FieldError>
-              </Field>
-              <DeepRabField refLabel="RAD" rab={rad} level={4} parent={values.rad} value={values.radL4} error={errors.radL4} onChange={(v) => set("radL4", v)} />
-            </FieldGroup>
+            {classification.fields}
           </CardContent>
         </Card>
 
@@ -472,6 +452,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
         </CardContent>
       </Card>
 
+      {classification.confirmation}
       <UnsavedGuard values={values} saved={!!done} />
 
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/data", !!done?.submitted, values.period, record?.status))}>
@@ -480,7 +461,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
           <DialogTitle>{done?.submitted ? "Data diajukan" : "Draf tersimpan"}</DialogTitle>
           <DialogDescription>{done?.submitted ? "Menunggu verifikasi Verifikator Data Diskominfo." : `${values.name} — ${opd.name(values.opd, values.period)}`}</DialogDescription>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" onClick={() => (record ? router.push(`/cms/data/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setSuggestion(null)))}>
+            <Button variant="outline" onClick={() => (record ? router.push(`/cms/data/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push(savedListHref("/cms/data", !!done?.submitted, values.period, record?.status))}>

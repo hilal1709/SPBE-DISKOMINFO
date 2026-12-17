@@ -16,6 +16,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { formatNumber } from "@/lib/format";
 import type { OpdHistoryRow, OpdPeriodRow } from "@/lib/opd/repo";
 
@@ -124,7 +125,14 @@ export function OpdManager({ periods, period, rows, history }: { periods: Period
               )}
               <Field>
                 <FieldLabel htmlFor="opd-name">Nama</FieldLabel>
-                <Input id="opd-name" value={editing.name} maxLength={160} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                <Textarea
+                  id="opd-name"
+                  rows={2}
+                  className="min-h-9"
+                  value={editing.name}
+                  maxLength={160}
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value.replace(/\n/g, " ") })}
+                />
               </Field>
               {!isNew && (
                 <label className="flex items-start gap-3 text-sm">

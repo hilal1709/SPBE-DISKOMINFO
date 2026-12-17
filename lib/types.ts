@@ -276,6 +276,8 @@ export type InfrastrukturRecord = Omit<Infrastruktur, "id" | "opd" | "rai1" | "r
   rai2: string | null;
   /** Null selama RAI belum memiliki Level 3. */
   rai3: string | null;
+  raiL4: string | null;
+  raiL5: string | null;
   updatedAt: string;
   isSample: boolean;
   /** RAI perlu dipetakan ulang setelah periodenya pindah versi RAI. */

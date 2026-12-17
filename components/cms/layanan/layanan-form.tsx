@@ -9,17 +9,19 @@ import { AiMagicIcon, CheckmarkCircle02Icon, SentIcon } from "@hugeicons/core-fr
 import { toast } from "sonner";
 import { listProbisOptions, saveLayanan, suggestLayanan } from "@/app/cms/layanan/actions";
 import { Banner } from "@/components/blocks/banner";
-import { RefPicker, type RefLabels } from "@/components/blocks/ref-picker";
+import { useReferenceForm } from "@/components/reference/classification";
+import { ralFields } from "@/lib/reference/selection";
+import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
 import { LinkPicker } from "@/components/cms/link-picker";
-import { DeepRabField, SuggestItem, flash } from "@/components/cms/probis-form";
+import { SuggestItem, flash } from "@/components/cms/probis-form";
 import { ReviewBadge } from "@/components/cms/review-badge";
 import { Icon } from "@/components/icon";
 import { Illustration } from "@/components/illustrations/illustration";
-import { useRal } from "@/components/layanan/ral-context";
+import { useRalSet } from "@/components/layanan/ral-context";
 import { MOTION_OK, gsap, useGSAP } from "@/components/motion/gsap";
 import { Reveal } from "@/components/motion/reveal";
-import { useRab } from "@/components/probis/rab-context";
+import { useRabSet } from "@/components/probis/rab-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -68,18 +70,18 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
   const opd = useOpd();
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, lockedOpd, active));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  /** Versi RAL & RAB mengikuti periode layanan. */
-  const ral = useRal(values.period);
-  const rab = useRab(values.period);
+  const classification = useReferenceForm(ralFields, useRalSet(), () => fromRecord(record, lockedOpd, active), ralLabels);
+  const { values, setValues, errors, setErrors, index: ral } = classification;
+  const rabs = useRabSet();
+  const rab = rabs.forPeriod(values.period);
   const [saving, startSaving] = useTransition();
   const [savingMode, setSavingMode] = useState<"draft" | "submit" | null>(null);
   const [done, setDone] = useState<{ submitted: boolean } | null>(null);
 
   const [note, setNote] = useState("");
   const [thinking, startThinking] = useTransition();
-  const [suggestion, setSuggestion] = useState<LayananSuggestion | null>(null);
+  const [response, setResponse] = useState<{ period: string; data: LayananSuggestion } | null>(null);
+  const suggestion = response?.period === values.period ? response.data : null;
   const panel = useRef<HTMLDivElement>(null);
 
   // Pilihan proses bisnis mengikuti OPD + periode; nama probis tertaut disimpan agar chip tetap terbaca.
@@ -118,12 +120,13 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
         error: (e: Error) => e.message,
       });
       const result = await request;
-      if (result.ok) setSuggestion(result.data);
+      if (result.ok) setResponse({ period: values.period, data: result.data });
     });
   };
 
   const apply = <K extends keyof Values>(key: K, value: Values[K]) => {
-    set(key, value);
+    if (key === "ral3" && typeof value === "string") classification.select(value);
+    else set(key, value);
     requestAnimationFrame(() => flash(field(key)));
   };
   const applyAll = () => {
@@ -141,7 +144,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
     toast.success("Semua saran diterapkan", { description: "Periksa kembali sebelum menyimpan." });
   };
 
-  const submit = (mode: "draft" | "submit") => {
+  const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
       const result = await saveLayanan(values as LayananInput, { id: record?.id, submit: mode === "submit" });
@@ -154,7 +157,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
       }
       setDone({ submitted: mode === "submit" });
     });
-  };
+  });
 
   return (
     <Reveal className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
@@ -198,7 +201,14 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
-                  <Select value={values.period} onValueChange={(v) => (set("period", v), set("probis", []))}>
+                  <Select value={values.period} onValueChange={(period) => {
+                    classification.changePeriod(period);
+                    setResponse(null);
+                    set("probis", []);
+                    const next = rabs.forPeriod(period);
+                    const urusan = next.byCode.get(values.rab2);
+                    if (urusan?.level !== 2 || !next.active(urusan)) set("rab2", "");
+                  }}>
                     <SelectTrigger id="period" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
@@ -237,44 +247,11 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
         <Card data-reveal>
           <CardHeader>
             <CardTitle as="h2" className="section-title">Klasifikasi</CardTitle>
-            <CardDescription>Cukup pilih RAL Level 3; Level 1 dan 2 mengikuti kodenya.</CardDescription>
+            <CardDescription>Level induk terisi otomatis. Jika hanya ada satu turunan aktif, sistem ikut memilihnya.</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
-              <Field data-field="ral3" data-invalid={!!errors.ral3 || undefined} className="rounded-lg">
-                <FieldLabel htmlFor="ral3">RAL Level 3</FieldLabel>
-                <RefPicker
-                  id="ral3"
-                  index={ral}
-                  labels={ralLabels}
-                  value={values.ral3 || null}
-                  onChange={(code) => {
-                    set("ral3", code ?? "");
-                    // L4/L5 terdaftar yang bukan turunan L3 baru dikosongkan.
-                    if (ral.byCode.has(values.ralL4) && ral.byCode.get(values.ralL4)?.parent !== code) {
-                      set("ralL4", "");
-                      set("ralL5", "");
-                    }
-                  }}
-                  invalid={!!errors.ral3}
-                />
-                <FieldError>{errors.ral3}</FieldError>
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <DeepRabField
-                  refLabel="RAL"
-                  rab={ral}
-                  level={4}
-                  parent={values.ral3}
-                  value={values.ralL4}
-                  error={errors.ralL4}
-                  onChange={(v) => {
-                    set("ralL4", v);
-                    if (ral.byCode.get(values.ralL5)?.parent !== v) set("ralL5", ral.byCode.has(values.ralL5) ? "" : values.ralL5);
-                  }}
-                />
-                <DeepRabField refLabel="RAL" rab={ral} level={5} parent={ral.byCode.get(values.ralL4)?.level === 4 ? values.ralL4 : ""} value={values.ralL5} error={errors.ralL5} onChange={(v) => set("ralL5", v)} />
-              </div>
+              {classification.fields}
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field data-field="rab2" data-invalid={!!errors.rab2 || undefined} className="rounded-lg">
                   <FieldLabel htmlFor="rab2">Urusan pemerintahan (RAB Level 2)</FieldLabel>
@@ -435,6 +412,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
         </CardContent>
       </Card>
 
+      {classification.confirmation}
       <UnsavedGuard values={values} saved={!!done} />
 
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/layanan", !!done?.submitted, values.period, record?.status))}>
@@ -443,7 +421,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
           <DialogTitle>{done?.submitted ? "Layanan diajukan" : "Draf tersimpan"}</DialogTitle>
           <DialogDescription>{done?.submitted ? "Menunggu verifikasi Bagian Organisasi." : `${values.name} — ${opd.name(values.opd, values.period)}`}</DialogDescription>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" onClick={() => (record ? router.push(`/cms/layanan/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setSuggestion(null)))}>
+            <Button variant="outline" onClick={() => (record ? router.push(`/cms/layanan/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push(savedListHref("/cms/layanan", !!done?.submitted, values.period, record?.status))}>

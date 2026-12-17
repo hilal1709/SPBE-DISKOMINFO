@@ -1,5 +1,6 @@
 import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
+import { linkFormReference } from "@/lib/reference/link-form";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -268,7 +269,8 @@ async function insert(client: PoolClient, v: DataValues, actor: Actor, status: S
     [finalCode, ...columns(v, ref), ref.opd_id, ref.producer_opd_id, ref.period_id, ref.rad_id, status, actor.id, status === "submitted" ? actor.id : null],
   );
   const id = rows[0].id as string;
-  await linkDeep(client, id, batch);
+  if (batch) await linkDeep(client, id, batch);
+  else await linkFormReference(client, "rad", id, v.radL4, v.radL5);
   await linkDependencies(client, id, ref.probis, ref.layanan);
   await review(client, id, actor, null, status, status === "submitted" ? "Diajukan" : "Draf dibuat", batch);
   return id;
@@ -293,7 +295,7 @@ export function updateData(id: string, v: DataValues, actor: Actor, submit: bool
       `${UPDATE}, status = $19::text::submission_status, submitted_by = case when $19::text = 'submitted' then $20::uuid else submitted_by end where id = $1`,
       [id, ...columns(v, ref), ref.opd_id, ref.producer_opd_id, ref.period_id, ref.rad_id, to, actor.id],
     );
-    await linkDeep(client, id);
+    await linkFormReference(client, "rad", id, v.radL4, v.radL5);
     await linkDependencies(client, id, ref.probis, ref.layanan);
     if (to !== from) await review(client, id, actor, from, to, "Diajukan");
     return id;

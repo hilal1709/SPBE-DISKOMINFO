@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { raaFields } from "@/lib/reference/selection";
 import { securityFields } from "@/lib/data/reference";
 import type { RabIndex } from "@/lib/probis/rab-index";
 import { isRaaLeaf } from "./reference";
@@ -12,7 +13,7 @@ const codes = (noun: string) => z.array(z.string().trim().min(1)).max(50, `Maksi
  * Isian aplikasi — kolom mengikuti template "Domain Arsitektur Aplikasi.xlsx".
  * Dibuat per versi RAA milik periode tujuan; dipakai server action, impor, dan seed.
  */
-export function makeAplikasiInput(raa: RabIndex) {
+export function makeAplikasiInput(raa: RabIndex, { referencesOnly = false } = {}) {
   return z
     .object({
       /** Unit operasional teknologi (Perangkat Daerah pemilik isian). */
@@ -54,7 +55,8 @@ export function makeAplikasiInput(raa: RabIndex) {
       security: z.object(Object.fromEntries(securityFields.map((f) => [f.key, list])) as Record<(typeof securityFields)[number]["key"], typeof list>).partial().default({}),
     })
     .superRefine((v, ctx) => {
-      // L4/L5: kode terdaftar harus turunan induknya; teks bebas hanya boleh selama referensi di bawah induk belum ada.
+      if (referencesOnly) return raaFields.validate(raa, v, ctx);
+      // Impor dan seed tetap mendukung teks bila belum ada referensi di bawah induk.
       const check = (value: string | null, parent: string | null, path: "raaL4" | "raaL5", level: number) => {
         if (!value) return;
         const known = raa.byCode.get(value);

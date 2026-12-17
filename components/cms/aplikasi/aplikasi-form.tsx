@@ -8,9 +8,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { AiMagicIcon, ArrowDown01Icon, CheckmarkCircle02Icon, SentIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { listDependencyOptions, saveAplikasi, suggestAplikasi } from "@/app/cms/aplikasi/actions";
-import { useRaa } from "@/components/aplikasi/raa-context";
+import { useRaaSet } from "@/components/aplikasi/raa-context";
 import { Banner } from "@/components/blocks/banner";
-import { RefPicker, type RefLabels } from "@/components/blocks/ref-picker";
+import { useReferenceForm } from "@/components/reference/classification";
+import { raaFields } from "@/lib/reference/selection";
+import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
 import { LinkPicker, type LinkOption } from "@/components/cms/link-picker";
 import { SuggestItem, flash } from "@/components/cms/probis-form";
@@ -86,10 +88,8 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
   const isKnownDeveloper = (v: string) => !v || opd.has(v) || instansiPusat.includes(v);
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, lockedOpd, active));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  /** Versi RAA mengikuti periode aplikasi. */
-  const raa = useRaa(values.period);
+  const classification = useReferenceForm(raaFields, useRaaSet(), () => fromRecord(record, lockedOpd, active), raaLabels);
+  const { values, setValues, errors, setErrors, index: raa } = classification;
   const [saving, startSaving] = useTransition();
   const [savingMode, setSavingMode] = useState<"draft" | "submit" | null>(null);
   const [done, setDone] = useState<{ submitted: boolean } | null>(null);
@@ -97,7 +97,8 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
 
   const [note, setNote] = useState("");
   const [thinking, startThinking] = useTransition();
-  const [suggestion, setSuggestion] = useState<AplikasiSuggestion | null>(null);
+  const [response, setResponse] = useState<{ period: string; data: AplikasiSuggestion } | null>(null);
+  const suggestion = response?.period === values.period ? response.data : null;
   const panel = useRef<HTMLDivElement>(null);
 
   // Pilihan dependensi mengikuti periode (lintas OPD, milik unit operasional di atas); nama entri tertaut disimpan agar chip tetap terbaca.
@@ -148,12 +149,13 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
         error: (e: Error) => e.message,
       });
       const result = await request;
-      if (result.ok) setSuggestion(result.data);
+      if (result.ok) setResponse({ period: values.period, data: result.data });
     });
   };
 
   const apply = <K extends keyof Values>(key: K, value: Values[K]) => {
-    set(key, value);
+    if (key === "raa" && typeof value === "string") classification.select(value);
+    else set(key, value);
     requestAnimationFrame(() => flash(field(key)));
   };
   const merge = (key: "probis" | "layanan", codes: string[]) => apply(key, [...new Set([...values[key], ...codes])]);
@@ -170,7 +172,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
     toast.success("Semua saran diterapkan", { description: "Periksa kembali sebelum menyimpan." });
   };
 
-  const submit = (mode: "draft" | "submit") => {
+  const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
       const result = await saveAplikasi(values as AplikasiInput, { id: record?.id, submit: mode === "submit" });
@@ -183,7 +185,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
       }
       setDone({ submitted: mode === "submit" });
     });
-  };
+  });
 
   const nameOf = (list: LinkOption[], code: string) => list.find((o) => o.code === code)?.name ?? code;
 
@@ -229,7 +231,11 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
-                  <Select value={values.period} onValueChange={(v) => setValues((c) => ({ ...c, period: v, probis: [], layanan: [], data: [] }))}>
+                  <Select value={values.period} onValueChange={(v) => {
+                    classification.changePeriod(v);
+                    setResponse(null);
+                    setValues((c) => ({ ...c, probis: [], layanan: [], data: [] }));
+                  }}>
                     <SelectTrigger id="period" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
@@ -303,11 +309,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
             <CardDescription>Aplikasi Umum dipakai lintas instansi; Aplikasi Khusus spesifik urusan.</CardDescription>
           </CardHeader>
           <CardContent>
-            <Field data-field="raa" data-invalid={!!errors.raa || undefined} className="rounded-lg">
-              <FieldLabel htmlFor="raa">RAA</FieldLabel>
-              <RefPicker id="raa" index={raa} labels={raaLabels} leafL2 value={values.raa || null} onChange={(code) => set("raa", code ?? "")} invalid={!!errors.raa} />
-              <FieldError>{errors.raa}</FieldError>
-            </Field>
+            {classification.fields}
           </CardContent>
         </Card>
 
@@ -535,6 +537,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
         </CardContent>
       </Card>
 
+      {classification.confirmation}
       <UnsavedGuard values={values} saved={!!done} />
 
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/aplikasi", !!done?.submitted, values.period, record?.status))}>
@@ -543,7 +546,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
           <DialogTitle>{done?.submitted ? "Aplikasi diajukan" : "Draf tersimpan"}</DialogTitle>
           <DialogDescription>{done?.submitted ? "Menunggu verifikasi Verifikator Aplikasi Diskominfo." : `${values.name} — ${opd.name(values.opd, values.period)}`}</DialogDescription>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" onClick={() => (record ? router.push(`/cms/aplikasi/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setSuggestion(null)))}>
+            <Button variant="outline" onClick={() => (record ? router.push(`/cms/aplikasi/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push(savedListHref("/cms/aplikasi", !!done?.submitted, values.period, record?.status))}>

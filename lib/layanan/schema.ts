@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ralFields } from "@/lib/reference/selection";
 import type { RabIndex } from "@/lib/probis/rab-index";
 
 const optionalText = z.string().trim().max(2000).optional().transform((v) => v || null);
@@ -7,7 +8,7 @@ const optionalText = z.string().trim().max(2000).optional().transform((v) => v |
  * Isian layanan — kolom mengikuti template "Domain Arsitektur Layanan.xlsx".
  * Dibuat per versi RAL & RAB milik periode tujuan; dipakai server action, impor, dan seed.
  */
-export function makeLayananInput(ral: RabIndex, rab: RabIndex) {
+export function makeLayananInput(ral: RabIndex, rab: RabIndex, { referencesOnly = false } = {}) {
   return z
     .object({
       opd: z.string().trim().min(1, "Pilih Perangkat Daerah").max(40),
@@ -40,7 +41,9 @@ export function makeLayananInput(ral: RabIndex, rab: RabIndex) {
       probis: z.array(z.string().trim().min(1)).max(30, "Maksimal 30 proses bisnis").default([]),
     })
     .superRefine((v, ctx) => {
-      // L4/L5: kode terdaftar harus turunan induknya; teks bebas hanya boleh selama referensi di bawah induk belum ada.
+      if (v.risiko && !v.mitigasi) ctx.addIssue({ code: "custom", path: ["mitigasi"], message: "Isi mitigasi untuk risiko yang disebutkan" });
+      if (referencesOnly) return ralFields.validate(ral, v, ctx);
+      // Impor dan seed tetap mendukung teks bila belum ada referensi di bawah induk.
       const check = (value: string | null, parent: string | null, path: "ralL4" | "ralL5", level: number) => {
         if (!value) return;
         const known = ral.byCode.get(value);
@@ -50,7 +53,6 @@ export function makeLayananInput(ral: RabIndex, rab: RabIndex) {
       };
       check(v.ralL4, v.ral3, "ralL4", 4);
       check(v.ralL5, ral.byCode.get(v.ralL4 ?? "")?.level === 4 ? v.ralL4 : null, "ralL5", 5);
-      if (v.risiko && !v.mitigasi) ctx.addIssue({ code: "custom", path: ["mitigasi"], message: "Isi mitigasi untuk risiko yang disebutkan" });
     });
 }
 

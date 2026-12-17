@@ -53,6 +53,8 @@ export function InfrastrukturDetail({ record, actor, onClose }: { record: Infras
       )}
       <div className="grid gap-2 sm:grid-cols-2">
         <DetailField label="Klasifikasi RAI" value={rai(record.rai3 ?? record.rai2)} />
+        {record.raiL4 && <DetailField label="RAI Level 4" value={index.text(record.raiL4) ?? "—"} />}
+        {record.raiL5 && <DetailField label="RAI Level 5" value={index.text(record.raiL5) ?? "—"} />}
         <DetailField label="Periode" value={record.period} />
         {cfg.common.includes("pemilik") && <DetailField label="Nama pemilik" value={record.pemilik ?? "—"} />}
         {cfg.common.includes("kepemilikan") && <DetailField label="Status kepemilikan" value={record.kepemilikan ? kepemilikanLabel[record.kepemilikan] : "—"} />}

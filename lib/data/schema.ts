@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { radFields } from "@/lib/reference/selection";
 import type { RabIndex } from "@/lib/probis/rab-index";
 import { CLOSED_INTEROP_MESSAGE, closedInterop } from "./classification";
 import { isRadLeaf, securityFields, validitasOptions } from "./reference";
@@ -10,7 +11,7 @@ const list = z.array(z.string().trim().min(1).max(300)).max(30).default([]);
  * Isian data — kolom mengikuti template "Domain Arsitektur Data dan Informasi.xlsx".
  * Dibuat per versi RAD milik periode tujuan; dipakai server action, impor, dan seed.
  */
-export function makeDataInput(rad: RabIndex) {
+export function makeDataInput(rad: RabIndex, { referencesOnly = false } = {}) {
   return z
     .object({
       /** Wali data (Penanggung Jawab Data). */
@@ -42,7 +43,9 @@ export function makeDataInput(rad: RabIndex) {
       security: z.object(Object.fromEntries(securityFields.map((f) => [f.key, list])) as Record<(typeof securityFields)[number]["key"], typeof list>).partial().default({}),
     })
     .superRefine((v, ctx) => {
-      // L4/L5: kode terdaftar harus turunan induknya; teks bebas hanya boleh selama referensi di bawah induk belum ada.
+      if (closedInterop(v)) ctx.addIssue({ code: "custom", path: ["interoperabel"], message: CLOSED_INTEROP_MESSAGE });
+      if (referencesOnly) return radFields.validate(rad, v, ctx);
+      // Impor dan seed tetap mendukung teks bila belum ada referensi di bawah induk.
       const check = (value: string | null, parent: string | null, path: "radL4" | "radL5", level: number) => {
         if (!value) return;
         const known = rad.byCode.get(value);
@@ -50,8 +53,6 @@ export function makeDataInput(rad: RabIndex) {
           ctx.addIssue({ code: "custom", path: [path], message: `Pilih RAD Level ${level} di bawah ${parent || "level di atasnya"}` });
         }
       };
-      // S3: data tertutup tidak boleh interoperabel.
-      if (closedInterop(v)) ctx.addIssue({ code: "custom", path: ["interoperabel"], message: CLOSED_INTEROP_MESSAGE });
       check(v.radL4, v.rad, "radL4", 4);
       check(v.radL5, rad.byCode.get(v.radL4 ?? "")?.level === 4 ? v.radL4 : null, "radL5", 5);
     });

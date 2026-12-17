@@ -8,7 +8,7 @@ import { useRef, useState, useTransition } from "react";
 import { AiMagicIcon, CheckmarkCircle02Icon, SentIcon, WorkflowSquare10Icon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { saveProbis, suggestProbis } from "@/app/cms/actions";
-import { RabPicker } from "@/components/blocks/rab-picker";
+import { useReferenceForm } from "@/components/reference/classification";
 import { Segmented } from "@/components/blocks/segmented";
 import { ReviewBadge } from "@/components/cms/review-badge";
 import { Icon } from "@/components/icon";
@@ -24,9 +24,9 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { ProbisSuggestion } from "@/lib/ai/probis-suggest";
-import { useRab } from "@/components/probis/rab-context";
+import { useRabSet } from "@/components/probis/rab-context";
 import { Banner } from "@/components/blocks/banner";
-import type { RabIndex } from "@/lib/probis/rab-index";
+import { rabFields } from "@/lib/reference/selection";
 import { sasaranStrategis, statusOptions, type PeriodOptions } from "@/lib/probis/reference";
 import type { ProbisInput } from "@/lib/probis/schema";
 import type { ProbisRecord } from "@/lib/types";
@@ -34,6 +34,7 @@ import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
 type Values = { [K in keyof ProbisInput]-?: string };
+type SaveMode = "draft" | "submit" | "diagram";
 const OTHER = "__lainnya";
 
 const fromRecord = (r: ProbisRecord | null, lockedOpd: string | null, activePeriod: string): Values => ({
@@ -64,18 +65,17 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
   const opd = useOpd();
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, lockedOpd, active));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  /** Versi RAB mengikuti periode probis. */
-  const rab = useRab(values.period);
+  const classification = useReferenceForm(rabFields, useRabSet(), () => fromRecord(record, lockedOpd, active));
+  const { values, setValues, errors, setErrors, index: rab } = classification;
   const [customGoal, setCustomGoal] = useState(() => !!record?.strategicGoal && !sasaranStrategis.includes(record.strategicGoal));
   const [saving, startSaving] = useTransition();
-  const [savingMode, setSavingMode] = useState<"draft" | "submit" | "diagram" | null>(null);
+  const [savingMode, setSavingMode] = useState<SaveMode | null>(null);
   const [done, setDone] = useState<{ id: string; submitted: boolean } | null>(null);
 
   const [note, setNote] = useState("");
   const [thinking, startThinking] = useTransition();
-  const [suggestion, setSuggestion] = useState<ProbisSuggestion | null>(null);
+  const [response, setResponse] = useState<{ period: string; data: ProbisSuggestion } | null>(null);
+  const suggestion = response?.period === values.period ? response.data : null;
   const panel = useRef<HTMLDivElement>(null);
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => {
@@ -103,12 +103,13 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
         error: (e: Error) => e.message,
       });
       const result = await request;
-      if (result.ok) setSuggestion(result.data);
+      if (result.ok) setResponse({ period: values.period, data: result.data });
     });
   };
 
   const apply = (key: keyof Values, value: string) => {
-    set(key, value);
+    if (key === "rab3") classification.select(value);
+    else set(key, value);
     if (key === "strategicGoal") setCustomGoal(!sasaranStrategis.includes(value));
     requestAnimationFrame(() => flash(field(key)));
   };
@@ -122,7 +123,7 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
   };
 
   /** `diagram` = simpan sebagai draf lalu buka editor diagram (probis baru perlu id dulu). */
-  const submit = (mode: "draft" | "submit" | "diagram") => {
+  const submit = (mode: SaveMode) => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
       const result = await saveProbis(values as ProbisInput, { id: record?.id, submit: mode === "submit" });
@@ -136,7 +137,7 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
       if (mode === "diagram") return router.push(`/cms/proses-bisnis/${result.data.id}/diagram`);
       setDone({ id: result.data.id, submitted: mode === "submit" });
     });
-  };
+  });
 
   const goalSelect = customGoal ? OTHER : values.strategicGoal || undefined;
 
@@ -187,7 +188,7 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
-                  <Select value={values.period} onValueChange={(v) => set("period", v)}>
+                  <Select value={values.period} onValueChange={(period) => { classification.changePeriod(period); setResponse(null); }}>
                     <SelectTrigger id="period" className="w-full">
                       <SelectValue />
                     </SelectTrigger>
@@ -214,36 +215,10 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
         <Card data-reveal>
           <CardHeader>
             <CardTitle as="h2" className="section-title">Klasifikasi RAB</CardTitle>
-            <CardDescription>Cukup pilih Level 3; Level 1 dan 2 mengikuti kodenya.</CardDescription>
+            <CardDescription>Level induk terisi otomatis. Jika hanya ada satu turunan aktif, sistem ikut memilihnya.</CardDescription>
           </CardHeader>
           <CardContent>
-            <FieldGroup>
-              <Field data-field="rab3" data-invalid={!!errors.rab3 || undefined} className="rounded-lg">
-                <FieldLabel htmlFor="rab3">RAB Level 3</FieldLabel>
-                <RabPicker
-                  id="rab3"
-                  period={values.period}
-                  value={values.rab3 || null}
-                  onChange={(code) => {
-                    set("rab3", code ?? "");
-                    // L4/L5 terdaftar yang bukan turunan L3 baru dikosongkan.
-                    if (rab.byCode.has(values.rabL4) && rab.byCode.get(values.rabL4)?.parent !== code) {
-                      set("rabL4", "");
-                      set("rabL5", "");
-                    }
-                  }}
-                  invalid={!!errors.rab3}
-                />
-                <FieldError>{errors.rab3}</FieldError>
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <DeepRabField rab={rab} level={4} parent={values.rab3} value={values.rabL4} error={errors.rabL4} onChange={(v) => {
-                  set("rabL4", v);
-                  if (rab.byCode.get(values.rabL5)?.parent !== v) set("rabL5", rab.byCode.has(values.rabL5) ? "" : values.rabL5);
-                }} />
-                <DeepRabField rab={rab} level={5} parent={rab.byCode.get(values.rabL4)?.level === 4 ? values.rabL4 : ""} value={values.rabL5} error={errors.rabL5} onChange={(v) => set("rabL5", v)} />
-              </div>
-            </FieldGroup>
+            {classification.fields}
           </CardContent>
         </Card>
 
@@ -362,6 +337,8 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
 
       <UnsavedGuard values={values} saved={!!done} />
 
+      {classification.confirmation}
+
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/proses-bisnis", !!done?.submitted, values.period, record?.status))}>
         <DialogContent className="text-center sm:max-w-sm">
           <Illustration name="success" loop={false} className="mx-auto w-32" />
@@ -376,7 +353,7 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
             </Button>
           )}
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" onClick={() => (record ? router.push(`/cms/proses-bisnis/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setSuggestion(null)))}>
+            <Button variant="outline" onClick={() => (record ? router.push(`/cms/proses-bisnis/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push(savedListHref("/cms/proses-bisnis", !!done?.submitted, values.period, record?.status))}>
@@ -401,42 +378,5 @@ export function SuggestItem({ label, text, onApply }: { label: string; text: str
       </div>
       <p className="leading-relaxed">{text}</p>
     </div>
-  );
-}
-
-const NONE = "__none";
-
-/**
- * Referensi Level 4/5 (RAB atau RAL): dropdown dari referensi bila sudah tersedia di bawah induknya,
- * selain itu isian teks bebas (referensi L4/L5 di template masih kosong).
- */
-export function DeepRabField({ rab, level, parent, value, error, onChange, refLabel = "RAB" }: { rab: RabIndex; level: 4 | 5; parent: string; value: string; error?: string; onChange: (value: string) => void; refLabel?: string }) {
-  const options = rab.children(parent, true);
-  const hasReferences = options.length > 0 || (refLabel === "RAB" && rab.children(parent).length > 0);
-  const id = `${refLabel.toLowerCase()}L${level}`;
-  return (
-    <Field data-field={id} data-invalid={!!error || undefined} className="rounded-lg">
-      <FieldLabel htmlFor={id}>
-        {refLabel} Level {level} <span className="font-normal text-muted-foreground">(opsional)</span>
-      </FieldLabel>
-      {hasReferences ? (
-        <Select value={value || NONE} onValueChange={(v) => onChange(v === NONE ? "" : v)}>
-          <SelectTrigger id={id} className="h-auto min-h-9 w-full text-left whitespace-normal" aria-invalid={!!error || undefined}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NONE}>Tidak diisi</SelectItem>
-            {options.map((n) => (
-              <SelectItem key={n.code} value={n.code} className="whitespace-normal">
-                <span className="text-xs text-muted-foreground tabular-nums">{n.code}</span> {n.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : (
-        <Input id={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder={level === 4 ? "Teks bebas (referensi L4 belum ada)" : `${refLabel}.xx.xx.xx.xx.nn`} />
-      )}
-      <FieldError>{error}</FieldError>
-    </Field>
   );
 }

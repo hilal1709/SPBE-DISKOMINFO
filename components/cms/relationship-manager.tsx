@@ -174,8 +174,8 @@ export function RelationshipManager({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80svh] flex flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        <DialogHeader className="border-b bg-muted/50 px-6 py-4">
+      <DialogContent className="max-h-[80svh] flex flex-col gap-0 p-0 sm:max-w-2xl">
+        <DialogHeader className="border-b bg-muted/50 px-6 py-4 pr-16">
           <DialogTitle>Kelola {relationshipTitle}</DialogTitle>
           <DialogDescription>
             Pilih item yang ingin dihubungkan dengan record ini. Total dipilih: <Badge>{selectedCount}</Badge>
@@ -196,7 +196,7 @@ export function RelationshipManager({
         </div>
 
         {/* Items list */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-32 flex-1 overflow-y-auto">
           {isLoadingItems ? (
             <div className="flex items-center justify-center py-8">
               <div className="text-sm text-muted-foreground">Memuat item...</div>
@@ -250,7 +250,7 @@ export function RelationshipManager({
         </div>
 
         {/* Footer */}
-        <DialogFooter className="border-t bg-muted/50 px-6 py-4">
+        <DialogFooter className="mx-0 mb-0 border-t bg-muted/50 px-6 py-4">
           <DialogClose asChild>
             <Button variant="outline">Batal</Button>
           </DialogClose>

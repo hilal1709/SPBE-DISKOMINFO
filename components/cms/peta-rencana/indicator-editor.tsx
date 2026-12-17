@@ -131,7 +131,7 @@ function IndicatorDialog({ draft, periods, onClose }: { draft: Draft; periods: s
             <Field data-invalid={!!errors.sasaran || undefined}>
               <FieldLabel htmlFor="ind-sasaran">Sasaran strategis</FieldLabel>
               <Select value={values.sasaran || undefined} onValueChange={pickSasaran}>
-                <SelectTrigger id="ind-sasaran" className="w-full min-w-0 [&>span]:truncate">
+                <SelectTrigger id="ind-sasaran" className="w-full">
                   <SelectValue placeholder="Pilih sasaran" />
                 </SelectTrigger>
                 <SelectContent className="max-w-[min(40rem,90vw)]">

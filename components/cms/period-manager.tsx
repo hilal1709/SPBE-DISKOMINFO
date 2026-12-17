@@ -131,8 +131,8 @@ export function PeriodManager({
         <ul ref={list} className="divide-y">
           {periods.map((p) => (
             <li key={p.id} data-period={p.name} className={cn("flex flex-wrap items-center gap-4 px-5 py-4 transition-colors", p.active && "bg-brand-teal/10")}>
-              <div className="grid min-w-0 flex-1 gap-0.5">
-                <p className="flex items-center gap-2 text-lg font-bold whitespace-nowrap tabular-nums">
+              <div className="grid min-w-0 flex-1 basis-48 gap-0.5">
+                <p className="flex flex-wrap items-center gap-2 text-lg font-bold tabular-nums">
                   {p.name}
                   {p.active && (
                     <Badge variant="success">Aktif</Badge>
@@ -142,7 +142,7 @@ export function PeriodManager({
                   {p.end - p.start + 1} tahun · {formatNumber(p.count)} proses bisnis · {formatNumber(p.services)} layanan · {formatNumber(p.datasets)} data · {formatNumber(p.applications)} aplikasi · {formatNumber(p.infrastructures)} infrastruktur
                 </p>
               </div>
-              <div className="grid gap-1.5">
+              <div className="grid min-w-0 grid-cols-1 gap-1.5">
                 {(Object.keys(refs) as RefKind[]).map((kind) => (
                   <label key={kind} className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
                     Versi {refs[kind].ref}

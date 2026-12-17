@@ -185,7 +185,7 @@ export function RefManager({
       <div className="grid min-w-0 gap-5">
         <Card data-reveal className="flex-row flex-wrap items-center gap-3 p-4">
           <Select value={current.id} onValueChange={(id) => router.push(`${t.basePath}?versi=${id}`)}>
-            <SelectTrigger className="h-auto min-w-64 flex-1 py-2" aria-label={`Versi ${t.ref}`}>
+            <SelectTrigger className="h-auto min-w-[min(16rem,100%)] flex-1 py-2" aria-label={`Versi ${t.ref}`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -503,7 +503,7 @@ function NodeDialog({
         </div>
         <DialogFooter className="sm:justify-between">
           {node && canManageNodes ? (
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               <Button variant="ghost" onClick={() => onStatus(node)} disabled={pending}>
                 {node.status === "tidak_berlaku" ? "Berlakukan lagi" : "Tandai tidak berlaku"}
               </Button>

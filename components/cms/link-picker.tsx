@@ -35,12 +35,12 @@ export function LinkPicker({
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button type="button" variant="outline" role="combobox" aria-expanded={open} disabled={disabled} className="group/pb h-auto min-h-10 w-full justify-between gap-2 py-2 font-normal">
+          <Button type="button" variant="outline" role="combobox" aria-expanded={open} disabled={disabled} className="group/pb h-auto min-h-10 w-full justify-between gap-2 py-2 text-left font-normal whitespace-normal">
             <span className="text-muted-foreground">{disabled ? disabledText : loading ? `Memuat ${noun}…` : options.length ? `Cari dan pilih ${noun}` : `Belum ada ${noun} untuk pilihan ini`}</span>
             <Icon icon={ArrowDown01Icon} size={16} className="shrink-0 text-muted-foreground transition-transform duration-300 group-data-[state=open]/pb:rotate-180" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-80 p-0">
+        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) min-w-[min(20rem,100vw-2rem)] p-0">
           <Command>
             <CommandInput placeholder={`Cari kode atau nama ${noun}…`} />
             <CommandList className="max-h-80">
@@ -48,9 +48,11 @@ export function LinkPicker({
               <CommandGroup>
                 {options.map((o) => (
                   <CommandItem key={o.code} value={`${o.code} ${o.name} ${o.hint ?? ""}`} data-checked={values.includes(o.code)} onSelect={() => toggle(o.code)}>
-                    <span className="w-32 shrink-0 text-xs text-muted-foreground tabular-nums">{o.code}</span>
-                    <span className="line-clamp-2 flex-1">{o.name}</span>
-                    {o.hint && <span className="shrink-0 text-[11px] text-muted-foreground">{o.hint}</span>}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 wrap-anywhere">
+                      <span className="text-xs text-muted-foreground tabular-nums">{o.code}</span>
+                      <span className="flex-auto basis-40">{o.name}</span>
+                      {o.hint && <span className="text-[11px] text-muted-foreground">{o.hint}</span>}
+                    </span>
                   </CommandItem>
                 ))}
               </CommandGroup>
@@ -62,7 +64,7 @@ export function LinkPicker({
         <ul className="flex flex-wrap gap-1.5">
           {values.map((code) => (
             <li key={code} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-brand-teal/15 py-1 pr-1 pl-3 text-xs">
-              <span className="shrink-0 whitespace-nowrap text-muted-foreground tabular-nums">{code}</span>
+              <span className="max-w-[60%] wrap-anywhere text-muted-foreground tabular-nums">{code}</span>
               <span className="min-w-0 truncate font-medium">{name(code) ?? ""}</span>
               <Button type="button" variant="ghost" size="icon-xs" aria-label={`Lepas ${code}`} onClick={() => toggle(code)} className="size-5 rounded-full">
                 <Icon icon={Cancel01Icon} size={11} />

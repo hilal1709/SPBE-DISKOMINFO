@@ -170,7 +170,7 @@ export function CmsShell({ user, notice, children }: { user: CmsUser; notice?: R
             </Link>
           </Button>
         </header>
-        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="mx-auto grid w-full max-w-[1280px] gap-5 px-4 pb-10 outline-none lg:px-8">
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="mx-auto grid w-full max-w-[1280px] grid-cols-1 gap-5 px-4 pb-10 outline-none lg:px-8">
           {user.demo && (
             <Banner variant="warning" label="Demo">
               Login belum diwajibkan (<b>AUTH_REQUIRED</b> nonaktif), jadi CMS bisa dibuka tanpa akun.

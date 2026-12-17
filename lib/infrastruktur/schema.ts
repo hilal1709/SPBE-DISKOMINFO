@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { raiFields } from "@/lib/reference/selection";
 import { securityFields } from "@/lib/data/reference";
 import type { RabIndex } from "@/lib/probis/rab-index";
 import { jenisConfig, jenisKeys, kepemilikanOptions } from "./jenis";
@@ -13,7 +14,7 @@ const codes = (noun: string) => z.array(z.string().trim().min(1)).max(50, `Maksi
  * Isian komponen infrastruktur — kolom bersama 10 template "Domain Arsitektur Infrastruktur - *.xlsx" dan kolom khusus
  * per komponen (`atribut`, kunci di lib/infrastruktur/jenis.ts). Dibuat per versi RAI milik periode tujuan.
  */
-export function makeInfrastrukturInput(rai: RabIndex) {
+export function makeInfrastrukturInput(rai: RabIndex, { referencesOnly = false } = {}) {
   return z
     .object({
       /** Instansi (Perangkat Daerah pemilik isian). */
@@ -35,6 +36,8 @@ export function makeInfrastrukturInput(rai: RabIndex) {
         .string()
         .refine((v) => isRaiLeaf(rai, v), "Pilih RAI")
         .refine((v) => { const node = rai.byCode.get(v); return !node || rai.active(node); }, "RAI ini sudah tidak berlaku, pilih penggantinya"),
+      raiL4: optionalText,
+      raiL5: optionalText,
       atribut: z.record(z.string(), z.string().trim().max(500)).default({}),
       /** Kode komponen infrastruktur lain, aplikasi, data, dan proses bisnis terkait (periode sama). */
       relasi: codes("komponen"),
@@ -44,6 +47,7 @@ export function makeInfrastrukturInput(rai: RabIndex) {
       security: z.object(Object.fromEntries(securityFields.map((f) => [f.key, list])) as Record<(typeof securityFields)[number]["key"], typeof list>).partial().default({}),
     })
     .superRefine((v, ctx) => {
+      if (referencesOnly) raiFields.validate(rai, v, ctx);
       const cfg = jenisConfig[v.jenis];
       // Relasi ke domain lain hanya bila template komponen memuat kolomnya.
       for (const domain of ["aplikasi", "data", "probis"] as const) {

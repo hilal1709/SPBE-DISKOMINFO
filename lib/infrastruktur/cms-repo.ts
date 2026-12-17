@@ -1,5 +1,6 @@
 import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
+import { linkFormReference } from "@/lib/reference/link-form";
 import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -66,7 +67,7 @@ export const RAI_JOIN = `
 const SELECT = `
   select i.id, i.code, i.kind, i.name, i.description, i.owner_name, i.ownership, i.manager, i.attributes,
          o.code as opd_code, coalesce(op.name, o.name) as opd_name, o.id as opd_id,
-         ap.name as period, i.status::text as status, i.security, i.updated_at, i.is_sample, i.rai_review,
+         ap.name as period, i.status::text as status, i.security, i.updated_at, i.is_sample, i.rai_review, i.rai_l4, i.rai_l5,
          ${RAI_SQL},
          ${LINKS_SQL}
   from infrastructures i
@@ -108,6 +109,8 @@ const toRecord = (r: Row): InfrastrukturRecord => ({
   rai1: r.rai1,
   rai2: r.rai2,
   rai3: r.rai3,
+  raiL4: r.rai_l4,
+  raiL5: r.rai_l5,
   relasi: r.relasi,
   terhubung: r.terhubung,
   aplikasi: r.aplikasi,
@@ -287,6 +290,7 @@ async function insert(client: PoolClient, v: InfrastrukturValues, actor: Actor, 
     [finalCode, ...columns(v), ref.opd_id, ref.period_id, ref.rai_id, status, actor.id, status === "submitted" ? actor.id : null],
   );
   const id = rows[0].id as string;
+  if (!batch) await linkFormReference(client, "rai", id, v.raiL4, v.raiL5);
   await linkDependencies(client, id, ref);
   await review(client, id, actor, null, status, status === "submitted" ? "Diajukan" : "Draf dibuat", batch);
   return id;
@@ -312,6 +316,7 @@ export function updateInfrastruktur(id: string, v: InfrastrukturValues, actor: A
       `${UPDATE}, status = $13::text::submission_status, submitted_by = case when $13::text = 'submitted' then $14::uuid else submitted_by end where id = $1`,
       [id, ...columns(v), ref.opd_id, ref.period_id, ref.rai_id, to, actor.id],
     );
+    await linkFormReference(client, "rai", id, v.raiL4, v.raiL5);
     await linkDependencies(client, id, ref);
     if (to !== from) await review(client, id, actor, from, to, "Diajukan");
     return id;

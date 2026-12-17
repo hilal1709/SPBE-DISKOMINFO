@@ -81,6 +81,8 @@ export function AplikasiDetail({ record, actor, onClose }: { record: AplikasiRec
       <div className="grid gap-2 sm:grid-cols-2">
         <DetailField label="Luaran" value={record.luaran} />
         <DetailField label="Klasifikasi RAA" value={raa(record.raa3 ?? record.raa2)} />
+        {record.raaL4 && <DetailField label="RAA Level 4" value={index.text(record.raaL4) ?? "—"} />}
+        {record.raaL5 && <DetailField label="RAA Level 5" value={index.text(record.raaL5) ?? "—"} />}
         <DetailField label="Unit pengembang" value={pengembang} />
         <DetailField label="Unit operasional teknologi" value={record.opdName} />
         <DetailField label="Basis · lisensi" value={`${basisLabel[record.basis]} · ${lisensiLabel[record.lisensi]}`} />

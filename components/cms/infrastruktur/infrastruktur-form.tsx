@@ -8,9 +8,11 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { AiMagicIcon, CheckmarkCircle02Icon, SentIcon } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import { listInfraOptions, saveInfrastruktur, suggestInfrastruktur } from "@/app/cms/infrastruktur/actions";
-import { useRai } from "@/components/infrastruktur/rai-context";
+import { useRaiSet } from "@/components/infrastruktur/rai-context";
 import { Banner } from "@/components/blocks/banner";
-import { RefPicker, type RefLabels } from "@/components/blocks/ref-picker";
+import { useReferenceForm } from "@/components/reference/classification";
+import { raiFields } from "@/lib/reference/selection";
+import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
 import { Collapsible, PickList } from "@/components/cms/aplikasi/aplikasi-form";
 import { LinkPicker, type LinkOption } from "@/components/cms/link-picker";
@@ -38,7 +40,7 @@ import type { InfrastrukturRecord } from "@/lib/types";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
-type Text = "opd" | "name" | "period" | "deskripsi" | "pemilik" | "kepemilikan" | "pengelola" | "rai";
+type Text = "opd" | "name" | "period" | "deskripsi" | "pemilik" | "kepemilikan" | "pengelola" | "rai" | "raiL4" | "raiL5";
 type Values = { [K in Text]: string } & {
   jenis: InfraJenis | "";
   atribut: Record<string, string>;
@@ -62,6 +64,8 @@ const fromRecord = (r: InfrastrukturRecord | null, jenis: InfraJenis | null, loc
   kepemilikan: r?.kepemilikan ?? "",
   pengelola: r?.pengelola ?? "",
   rai: r?.rai3 ?? r?.rai2 ?? (jenis ? jenisConfig[jenis].rai : ""),
+  raiL4: r?.raiL4 ?? "",
+  raiL5: r?.raiL5 ?? "",
   atribut: { ...(r?.atribut ?? {}) },
   relasi: r?.relasi.map((x) => x.id) ?? [],
   aplikasi: r?.aplikasi.map((x) => x.id) ?? [],
@@ -87,9 +91,13 @@ export function InfrastrukturForm({
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLDivElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, initialJenis, lockedOpd, active));
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const rai = useRai(values.period);
+  const refs = useRaiSet();
+  const newComponent = (jenis: InfraJenis | null) => {
+    const next = fromRecord(null, jenis, lockedOpd, active);
+    return { ...next, ...raiFields.select(refs.forPeriod(active), next.rai) };
+  };
+  const classification = useReferenceForm(raiFields, refs, () => record ? fromRecord(record, initialJenis, lockedOpd, active) : newComponent(initialJenis), raiLabels);
+  const { values, setValues, errors, setErrors, index: rai } = classification;
   const cfg = values.jenis ? jenisConfig[values.jenis] : null;
   const [saving, startSaving] = useTransition();
   const [savingMode, setSavingMode] = useState<"draft" | "submit" | null>(null);
@@ -97,7 +105,8 @@ export function InfrastrukturForm({
 
   const [note, setNote] = useState("");
   const [thinking, startThinking] = useTransition();
-  const [suggestion, setSuggestion] = useState<InfrastrukturSuggestion | null>(null);
+  const [response, setResponse] = useState<{ period: string; data: InfrastrukturSuggestion } | null>(null);
+  const suggestion = response?.period === values.period ? response.data : null;
   const panel = useRef<HTMLDivElement>(null);
 
   // Pilihan relasi mengikuti periode; nama entri tertaut disimpan agar chip tetap terbaca sebelum daftar dimuat.
@@ -140,15 +149,15 @@ export function InfrastrukturForm({
     setValues((v) => ({
       ...v,
       jenis,
-      rai: next.rai,
+      ...raiFields.select(rai, next.rai),
       atribut: Object.fromEntries(Object.entries(v.atribut).filter(([k]) => next.attrs.some((a) => a.key === k))),
       relasi: v.relasi.filter((code) => allowed.has(options.infra.find((o) => o.code === code)?.jenis ?? "")),
       aplikasi: next.relasi.includes("aplikasi") ? v.aplikasi : [],
       data: next.relasi.includes("data") ? v.data : [],
       probis: next.relasi.includes("probis") ? v.probis : [],
     }));
-    setErrors((e) => ({ ...e, jenis: "" }));
-    setSuggestion(null);
+    setErrors((e) => ({ ...e, jenis: "", rai: "", raiL4: "", raiL5: "" }));
+    setResponse(null);
   };
 
   useGSAP(
@@ -178,12 +187,13 @@ export function InfrastrukturForm({
         error: (e: Error) => e.message,
       });
       const result = await request;
-      if (result.ok) setSuggestion(result.data);
+      if (result.ok) setResponse({ period: values.period, data: result.data });
     });
   };
 
   const apply = <K extends keyof Values>(key: K, value: Values[K]) => {
-    set(key, value);
+    if (key === "rai" && typeof value === "string") classification.select(value);
+    else set(key, value);
     requestAnimationFrame(() => flash(field(key)));
   };
   const applyAll = () => {
@@ -195,7 +205,7 @@ export function InfrastrukturForm({
     toast.success("Semua saran diterapkan", { description: "Periksa kembali sebelum menyimpan." });
   };
 
-  const submit = (mode: "draft" | "submit") => {
+  const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
       const result = await saveInfrastruktur(values as InfrastrukturInput, { id: record?.id, submit: mode === "submit" });
@@ -208,7 +218,7 @@ export function InfrastrukturForm({
       }
       setDone({ submitted: mode === "submit" });
     });
-  };
+  });
 
   const allowedInfra = values.jenis ? new Set<string>(infraTargets(values.jenis)) : new Set<string>();
   const infraOptions = options.infra.filter((o) => allowedInfra.has(o.jenis));
@@ -300,7 +310,11 @@ export function InfrastrukturForm({
                     </Field>
                     <Field>
                       <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
-                      <Select value={values.period} onValueChange={(v) => setValues((c) => ({ ...c, period: v, relasi: [], aplikasi: [], data: [], probis: [] }))}>
+                      <Select value={values.period} onValueChange={(v) => {
+                        classification.changePeriod(v);
+                        setResponse(null);
+                        setValues((c) => ({ ...c, relasi: [], aplikasi: [], data: [], probis: [] }));
+                      }}>
                         <SelectTrigger id="period" className="w-full">
                           <SelectValue />
                         </SelectTrigger>
@@ -354,11 +368,7 @@ export function InfrastrukturForm({
                 <CardDescription>Bawaan {cfg.label}: {cfg.rai}. Ubah bila perlu.</CardDescription>
               </CardHeader>
               <CardContent>
-                <Field data-field="rai" data-invalid={!!errors.rai || undefined} className="rounded-lg">
-                  <FieldLabel htmlFor="rai">RAI</FieldLabel>
-                  <RefPicker id="rai" index={rai} labels={raiLabels} leafL2 value={values.rai || null} onChange={(code) => set("rai", code ?? "")} invalid={!!errors.rai} />
-                  <FieldError>{errors.rai}</FieldError>
-                </Field>
+                {classification.fields}
               </CardContent>
             </Card>
 
@@ -468,6 +478,7 @@ export function InfrastrukturForm({
         </CardContent>
       </Card>
 
+      {classification.confirmation}
       <UnsavedGuard values={values} saved={!!done} />
 
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/infrastruktur", !!done?.submitted, values.period, record?.status))}>
@@ -478,7 +489,7 @@ export function InfrastrukturForm({
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
             <Button
               variant="outline"
-              onClick={() => (record ? router.push(`/cms/infrastruktur/${record.id}`) : (setDone(null), setValues(fromRecord(null, values.jenis || null, lockedOpd, active)), setSuggestion(null)))}
+              onClick={() => (record ? router.push(`/cms/infrastruktur/${record.id}`) : (setDone(null), setValues(newComponent(values.jenis || null)), setResponse(null)))}
             >
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
