@@ -8,6 +8,7 @@ import { usedCodesSql } from "@/lib/cms/codes";
 import { deleteWithAudit } from "@/lib/cms/audit";
 import type { AplikasiRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
 import { kepemilikanOf } from "./reference";
+import { flowCodes, usedDataCodes, usedDataLinks } from "./data-flow";
 import type { AplikasiValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
 import { importBatch, type ImportBatch } from "@/lib/cms/batch";
@@ -115,7 +116,7 @@ const toRecord = (r: Row): AplikasiRecord => ({
   raaL5: r.raa_l5,
   probis: r.probis.map((p) => ({ id: p.id, name: p.name, status: p.status })),
   layanan: r.layanan,
-  data: r.data,
+  data: usedDataLinks(r.data, r.data_names),
   dataNames: r.data_names ?? {},
   inputData: r.input_data,
   outputData: r.output_data,
@@ -211,7 +212,7 @@ export async function dependencyOptions(opd: string, period: string) {
   return { probis: map(probis.rows), layanan: map(layanan.rows), data: map(data.rows), infra: infra.rows.map((r) => ({ code: r.code as string, name: r.name as string, opd: r.opd as string, jenis: r.kind as string })) };
 }
 
-async function ids(client: PoolClient, v: Pick<AplikasiValues, "opd" | "period" | "raa" | "probis" | "layanan" | "data" | "pengembang">, batch?: ImportBatch) {
+async function ids(client: PoolClient, v: Pick<AplikasiValues, "opd" | "period" | "raa" | "probis" | "layanan" | "data" | "inputData" | "outputData" | "pengembang">, batch?: ImportBatch) {
   const read = batch?.lookup ?? ((sql: string, params: unknown[]) => client.query(sql, params));
   const { rows } = await read(
     `select (select id from opd where code = $1) as opd_id,
@@ -231,7 +232,8 @@ async function ids(client: PoolClient, v: Pick<AplikasiValues, "opd" | "period" 
   // Berurutan: satu klien transaksi tidak boleh menjalankan kueri paralel.
   const probis = await pick("process_businesses", v.probis, "id, code, status::text as status");
   const layanan = await pick("services", v.layanan);
-  const data = await pick("datasets", v.data);
+  // Kode eksplisit wajib ditemukan. Teks aliran lama yang tidak cocok tidak dibuatkan relasi.
+  const data = await pick("datasets", usedDataCodes(v.data, flowCodes(v)));
   const missing = (codes: string[], rows: { code: string }[]) => codes.filter((code) => !rows.some((r) => r.code === code));
   const noProbis = missing(v.probis, probis.rows as { code: string }[]);
   if (noProbis.length) throw new Error(`Proses bisnis ${noProbis.slice(0, 3).join(", ")} tidak ada di periode ${v.period}.`);
@@ -242,6 +244,7 @@ async function ids(client: PoolClient, v: Pick<AplikasiValues, "opd" | "period" 
   if (noLayanan.length) throw new Error(`Layanan ${noLayanan.slice(0, 3).join(", ")} tidak ada di periode ${v.period}.`);
   const noData = missing(v.data, data.rows as { code: string }[]);
   if (noData.length) throw new Error(`Data ${noData.slice(0, 3).join(", ")} tidak ada di periode ${v.period}.`);
+  if (data.rows.length > 50) throw new Error("Maksimal 50 data digunakan, termasuk inputan dan luaran.");
   return {
     opd_id: found.opd_id as string,
     period_id: found.period_id as string,

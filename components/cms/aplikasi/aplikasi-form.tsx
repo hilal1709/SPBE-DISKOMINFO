@@ -32,7 +32,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import type { AplikasiSuggestion } from "@/lib/ai/aplikasi-suggest";
 import { basisLabel, basisOptions, infraFields, instansiPusat, kepemilikanLabel, kepemilikanOf, lisensiOptions, mesinOptions, bahasaOptions, type Basis, type Lisensi } from "@/lib/aplikasi/reference";
-import { flowLines } from "@/lib/aplikasi/data-flow";
+import { flowCodes, flowLines, manualDataCodes, usedDataCodes } from "@/lib/aplikasi/data-flow";
 import type { AplikasiInput } from "@/lib/aplikasi/schema";
 import type { SecurityKey } from "@/lib/data/reference";
 import { type PeriodOptions } from "@/lib/probis/reference";
@@ -65,7 +65,7 @@ const fromRecord = (r: AplikasiRecord | null, lockedOpd: string | null, activePe
   raaL5: r?.raaL5 ?? "",
   probis: r?.probis.map((p) => p.id) ?? [],
   layanan: r?.layanan.map((l) => l.id) ?? [],
-  data: r?.data.map((d) => d.id) ?? [],
+  data: r ? manualDataCodes(r) : [],
   inputData: r?.inputData ?? "",
   outputData: r?.outputData ?? "",
   supplier: r?.supplier ?? "",
@@ -105,21 +105,24 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
   const [options, setOptions] = useState<{ probis: LinkOption[]; layanan: LinkOption[]; data: LinkOption[]; infra: InfraOption[]; loaded: boolean }>(() => ({
     probis: record?.probis.map((p) => ({ code: p.id, name: p.name })) ?? [],
     layanan: record?.layanan.map((l) => ({ code: l.id, name: l.name })) ?? [],
-    // Data tertaut + data yang dirujuk inputan/luaran, agar chip terbaca sebelum daftar dimuat.
-    data: [...(record?.data.map((d) => ({ code: d.id, name: d.name })) ?? []), ...Object.entries(record?.dataNames ?? {}).map(([code, name]) => ({ code, name }))],
+    data: record?.data.map((d) => ({ code: d.id, name: d.name })) ?? [],
     infra: [],
     loaded: false,
   }));
   const [loadingDeps, startDeps] = useTransition();
   useEffect(() => {
     if (!values.period) return;
+    let current = true;
     startDeps(async () => {
       const result = await listDependencyOptions(values.opd, values.period);
-      if (!result.ok) return;
+      if (!current || !result.ok) return;
       const map = (list: { code: string; name: string; opd: string }[]) => list.map((x) => ({ code: x.code, name: x.name, hint: x.opd === values.opd ? undefined : opd.name(x.opd, values.period) }));
       setOptions({ probis: map(result.data.probis), layanan: map(result.data.layanan), data: map(result.data.data), infra: result.data.infra, loaded: true });
     });
+    return () => { current = false; };
   }, [values.opd, values.period, opd]);
+  const automaticData = flowCodes(values, new Set(options.data.map((d) => d.code)));
+  const usedData = usedDataCodes(values.data, automaticData);
   /** Notulen: aplikasi wajib selaras proses bisnis yang sudah disetujui. */
   const noProbis = options.loaded && !loadingDeps && options.probis.length === 0;
   const kepemilikan = values.pengembang ? kepemilikanOf(values.pengembang, opd.has) : null;
@@ -175,7 +178,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
   const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
-      const result = await saveAplikasi(values as AplikasiInput, { id: record?.id, submit: mode === "submit" });
+      const result = await saveAplikasi({ ...values, data: usedData } as AplikasiInput, { id: record?.id, submit: mode === "submit" });
       if (!result.ok) {
         setErrors(result.fields ?? {});
         toast.error(result.error);
@@ -234,7 +237,8 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                   <Select value={values.period} onValueChange={(v) => {
                     classification.changePeriod(v);
                     setResponse(null);
-                    setValues((c) => ({ ...c, probis: [], layanan: [], data: [] }));
+                    setOptions({ probis: [], layanan: [], data: [], infra: [], loaded: false });
+                    setValues((c) => ({ ...c, probis: [], layanan: [], data: [], inputData: "", outputData: "" }));
                   }}>
                     <SelectTrigger id="period" className="w-full">
                       <SelectValue />
@@ -396,11 +400,22 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                   </FieldLabel>
                   <LinkPicker noun="layanan" disabledText="Pilih periode dulu" options={options.layanan} values={values.layanan} loading={loadingDeps} disabled={false} onChange={(v) => set("layanan", v)} />
                 </Field>
-                <Field data-field="data" className="rounded-lg">
+                <Field data-field="data" data-invalid={!!errors.data || undefined} className="rounded-lg">
                   <FieldLabel>
                     → Data digunakan <span className="font-normal text-muted-foreground">(opsional)</span>
                   </FieldLabel>
-                  <LinkPicker noun="data" disabledText="Pilih periode dulu" options={options.data} values={values.data} loading={loadingDeps} disabled={false} onChange={(v) => set("data", v)} />
+                  <LinkPicker
+                    noun="data"
+                    disabledText="Pilih periode dulu"
+                    options={options.data}
+                    values={usedData}
+                    automatic={automaticData}
+                    loading={loadingDeps}
+                    disabled={false}
+                    onChange={(codes) => set("data", codes.filter((code) => !automaticData.has(code) || values.data.includes(code)))}
+                  />
+                  <FieldDescription>Inputan dan luaran otomatis masuk dari Aliran data. Tambahkan data lain di sini.</FieldDescription>
+                  <FieldError>{errors.data}</FieldError>
                 </Field>
               </div>
             </FieldGroup>
@@ -425,7 +440,10 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                   values={flowLines(values[key])}
                   loading={noun === "data" && loadingDeps}
                   disabled={false}
-                  onChange={(v) => set(key, v.join("\n"))}
+                  onChange={(v) => {
+                    set(key, v.join("\n"));
+                    if (noun === "data") setErrors((e) => ({ ...e, data: "" }));
+                  }}
                 />
               </Field>
             ))}

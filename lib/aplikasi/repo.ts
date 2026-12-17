@@ -2,6 +2,7 @@ import { getDb } from "@/lib/db";
 import type { Aplikasi } from "@/lib/types";
 import { linksSql, RAA_JOIN, RAA_SQL } from "./cms-repo";
 import { kepemilikanOf } from "./reference";
+import { usedDataLinks } from "./data-flow";
 import { cached, TAGS } from "@/lib/cache";
 
 /** Akses data Domain Aplikasi untuk dashboard publik (server saja). */
@@ -42,7 +43,7 @@ async function loadListApprovedAplikasi(): Promise<{ rows: Aplikasi[]; sample: b
     raa2: r.raa2,
     layanan: r.layanan,
     probis: (r.probis as { id: string; name: string; sasaran: string | null; iku: string | null }[]).map((p) => ({ id: p.id, name: p.name, sasaran: p.sasaran ?? undefined, iku: p.iku ?? undefined })),
-    data: r.data,
+    data: usedDataLinks(r.data, r.data_names),
     supplier: r.supplier,
     customer: r.customer,
     cloud: r.cloud,

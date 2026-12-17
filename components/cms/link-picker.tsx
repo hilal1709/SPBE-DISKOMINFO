@@ -12,6 +12,7 @@ export type LinkOption = { code: string; name: string; /** Teks kecil di kanan, 
 export function LinkPicker({
   options,
   values,
+  automatic,
   loading,
   disabled,
   onChange,
@@ -20,6 +21,8 @@ export function LinkPicker({
 }: {
   options: LinkOption[];
   values: string[];
+  /** Pilihan yang mengikuti kolom sumber dan hanya bisa dilepas dari sana. */
+  automatic?: ReadonlySet<string>;
   loading: boolean;
   disabled: boolean;
   onChange: (values: string[]) => void;
@@ -47,11 +50,11 @@ export function LinkPicker({
               <CommandEmpty>Tidak ditemukan.</CommandEmpty>
               <CommandGroup>
                 {options.map((o) => (
-                  <CommandItem key={o.code} value={`${o.code} ${o.name} ${o.hint ?? ""}`} data-checked={values.includes(o.code)} onSelect={() => toggle(o.code)}>
+                  <CommandItem key={o.code} value={`${o.code} ${o.name} ${o.hint ?? ""}`} data-checked={values.includes(o.code)} disabled={automatic?.has(o.code)} onSelect={() => toggle(o.code)}>
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 wrap-anywhere">
                       <span className="text-xs text-muted-foreground tabular-nums">{o.code}</span>
                       <span className="flex-auto basis-40">{o.name}</span>
-                      {o.hint && <span className="text-[11px] text-muted-foreground">{o.hint}</span>}
+                      {automatic?.has(o.code) ? <span className="text-[11px]">Otomatis</span> : o.hint && <span className="text-[11px] text-muted-foreground">{o.hint}</span>}
                     </span>
                   </CommandItem>
                 ))}
@@ -66,9 +69,13 @@ export function LinkPicker({
             <li key={code} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-brand-teal/15 py-1 pr-1 pl-3 text-xs">
               <span className="max-w-[60%] wrap-anywhere text-muted-foreground tabular-nums">{code}</span>
               <span className="min-w-0 truncate font-medium">{name(code) ?? ""}</span>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label={`Lepas ${code}`} onClick={() => toggle(code)} className="size-5 rounded-full">
-                <Icon icon={Cancel01Icon} size={11} />
-              </Button>
+              {automatic?.has(code) ? (
+                <span className="shrink-0 py-0.5 pr-1.5 text-[11px] text-muted-foreground">Otomatis</span>
+              ) : (
+                <Button type="button" variant="ghost" size="icon-xs" aria-label={`Lepas ${code}`} onClick={() => toggle(code)} className="size-5 rounded-full">
+                  <Icon icon={Cancel01Icon} size={11} />
+                </Button>
+              )}
             </li>
           ))}
         </ul>
