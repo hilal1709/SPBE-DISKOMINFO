@@ -74,8 +74,8 @@ export function updateDomainRelationship(actor: Actor, recordDomain: Domain, rec
     if (recordDomain === "infrastruktur" && key === "infrastruktur" && ids.includes(recordId)) {
       throw new Error("Komponen infrastruktur tidak dapat dihubungkan ke dirinya sendiri.");
     }
+    const opd = can.lockedOpd(actor) || null;
     if (ids.length) {
-      const opd = can.lockedOpd(actor) || null;
       const found = await client.query(
         `select id from ${tables[link.domain]} where id = any($1::uuid[]) and period_id = $2 and status = 'approved' and ($3::uuid is null or opd_id = $3)`,
         [ids, source.period_id, opd],
@@ -83,7 +83,13 @@ export function updateDomainRelationship(actor: Actor, recordDomain: Domain, rec
       if (found.rowCount !== ids.length) throw new Error("Sebagian record tujuan tidak tersedia, tidak tervalidasi, di luar cakupan OPD, atau berbeda periode.");
     }
 
-    const removed = await client.query(`delete from ${link.table} where ${link.owner} = $1`, [recordId]);
+    // Pertahankan tautan di luar cakupan dan tujuan yang belum dapat dipilih.
+    const removed = await client.query(
+      `delete from ${link.table} j using ${tables[link.domain]} t
+       where j.${link.owner} = $1 and j.${link.target} = t.id and t.period_id = $2
+         and t.status = 'approved' and ($3::uuid is null or t.opd_id = $3)`,
+      [recordId, source.period_id, opd],
+    );
     if (ids.length) {
       const tuples = ids.map((_, i) => `($1, $${i + 2})`).join(", ");
       await client.query(`insert into ${link.table} (${link.owner}, ${link.target}) values ${tuples}`, [recordId, ...ids]);

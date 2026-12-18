@@ -1,4 +1,5 @@
 "use client";
+import { IncomingLinks } from "@/components/cms/incoming-links";
 import { RelatedPlans } from "@/components/peta-rencana/related-plans";
 import { deleteKeamanan, getKeamananReviews, reviewKeamanan } from "@/app/cms/keamanan/actions";
 import { DetailDialog, DetailField, DetailSection } from "@/components/blocks/detail-dialog";
@@ -48,6 +49,7 @@ export function KeamananDetail({ record, actor, onClose }: { record: KeamananRec
       </div>
       <p className="text-xs text-muted-foreground">Diperbarui {date.format(new Date(record.updatedAt))}</p>
 
+      <IncomingLinks key={record.id} domain="keamanan" id={record.id} />
       <RelatedPlans domain="keamanan" code={record.code} period={record.period} />
 
       <ReviewHistory id={record.id} load={getKeamananReviews} />

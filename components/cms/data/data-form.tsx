@@ -13,6 +13,8 @@ import { useReferenceForm } from "@/components/reference/classification";
 import { radFields } from "@/lib/reference/selection";
 import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
+import { DependencySuggestions } from "@/components/cms/dependency-suggestions";
+import { processSuggestions, type ServiceOption } from "@/lib/cms/dependencies";
 import { LinkPicker, type LinkOption } from "@/components/cms/link-picker";
 import { SuggestItem, flash } from "@/components/cms/probis-form";
 import { ReviewBadge } from "@/components/cms/review-badge";
@@ -89,7 +91,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
   const panel = useRef<HTMLDivElement>(null);
 
   // Pilihan dependensi mengikuti OPD wali + periode; nama entri tertaut disimpan agar chip tetap terbaca.
-  const [options, setOptions] = useState<{ probis: LinkOption[]; layanan: LinkOption[]; loaded: boolean }>(() => ({
+  const [options, setOptions] = useState<{ probis: LinkOption[]; layanan: ServiceOption[]; loaded: boolean }>(() => ({
     probis: record?.probis.map((p) => ({ code: p.id, name: p.name })) ?? [],
     layanan: record?.layanan.map((l) => ({ code: l.id, name: l.name })) ?? [],
     loaded: false,
@@ -97,15 +99,17 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
   const [loadingDeps, startDeps] = useTransition();
   useEffect(() => {
     if (!values.opd || !values.period) return;
+    let current = true;
     startDeps(async () => {
       const result = await listDependencyOptions(values.opd, values.period);
-      if (result.ok)
+      if (current && result.ok)
         setOptions({
           probis: result.data.probis,
-          layanan: result.data.layanan.map((l) => ({ code: l.code, name: l.name, hint: l.opd === values.opd ? undefined : opd.name(l.opd, values.period) })),
+          layanan: result.data.layanan.map((l) => ({ ...l, hint: l.opd === values.opd ? undefined : opd.name(l.opd, values.period) })),
           loaded: true,
         });
     });
+    return () => { current = false; };
   }, [values.opd, values.period, opd]);
   /** Probis adalah master (notulen): tanpa probis di periode ini, data belum bisa diajukan. */
   const noProbis = options.loaded && !loadingDeps && options.probis.length === 0;
@@ -115,7 +119,10 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
     setErrors((e) => ({ ...e, [key]: "" }));
   };
   const field = (key: string) => form.current?.querySelector(`[data-field="${key}"]`) ?? null;
-  const resetDeps = () => setValues((v) => ({ ...v, probis: [], layanan: [] }));
+  const resetDeps = () => {
+    setOptions({ probis: [], layanan: [], loaded: false });
+    setValues((v) => ({ ...v, probis: [], layanan: [] }));
+  };
 
   useGSAP(
     () => {
@@ -365,6 +372,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
               <Field data-field="probis" data-invalid={!!errors.probis || undefined} className="rounded-lg">
                 <FieldLabel>← Proses bisnis penghasil</FieldLabel>
                 <LinkPicker noun="proses bisnis" disabledText="Pilih wali data dulu" options={options.probis} values={values.probis} loading={loadingDeps} disabled={!values.opd || noProbis} onChange={(v) => set("probis", v)} />
+                <DependencySuggestions label="Saran dari layanan yang dipilih" options={processSuggestions(options, values)} onPick={(code) => set("probis", [...new Set([...values.probis, code])])} />
                 <FieldError>{errors.probis}</FieldError>
               </Field>
               <Field data-field="layanan" className="rounded-lg">

@@ -142,11 +142,14 @@ async function loadLayananSummary(opdId: string | null, period: string | null) {
 /** Kode probis milik OPD pada periode tertentu (pilihan "Proses bisnis yang dilayani"). */
 export async function probisOptions(opd: string, period: string) {
   const { rows } = await db().query(
-    `select pb.code, pb.name from process_businesses pb join opd o on o.id = pb.opd_id join architecture_periods ap on ap.id = pb.period_id
+    `select pb.code, pb.name, l2.code as rab2
+     from process_businesses pb join opd o on o.id = pb.opd_id join architecture_periods ap on ap.id = pb.period_id
+     left join rab_references l3 on l3.id = pb.rab_id and l3.version_id = ap.rab_version_id and l3.level = 3 and l3.status = 'berlaku'
+     left join rab_references l2 on l2.id = l3.parent_id and l2.version_id = l3.version_id and l2.level = 2 and l2.status = 'berlaku'
      where o.code = $1 and ap.name = $2 order by pb.code`,
     [opd, period],
   );
-  return rows.map((r) => ({ code: r.code as string, name: r.name as string }));
+  return rows.map((r) => ({ code: r.code as string, name: r.name as string, rab2: r.rab2 as string | null }));
 }
 
 async function ids(client: PoolClient, v: Pick<LayananValues, "opd" | "period" | "ral3" | "rab2" | "probis">, batch?: ImportBatch) {

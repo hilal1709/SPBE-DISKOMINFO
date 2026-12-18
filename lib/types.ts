@@ -134,6 +134,7 @@ export type Aplikasi = {
 
 /** Aplikasi di CMS (satu baris tabel applications beserta referensinya). Kolom mengikuti template 32 kolom. */
 export type AplikasiRecord = Omit<Aplikasi, "id" | "operasional" | "raa1" | "raa2" | "probis"> & {
+  infraNames?: Record<string, string>;
   id: string;
   code: string;
   /** Unit operasional teknologi (Perangkat Daerah pemilik isian). */
@@ -266,6 +267,8 @@ export type Infrastruktur = {
 
 /** Komponen infrastruktur di CMS (satu baris tabel infrastructures beserta referensinya). */
 export type InfrastrukturRecord = Omit<Infrastruktur, "id" | "opd" | "rai1" | "rai2"> & {
+  aplikasiManual?: string[];
+  aplikasiOtomatis?: string[];
   id: string;
   code: string;
   opdId: string;

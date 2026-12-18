@@ -1,3 +1,4 @@
+import { applicationMatch } from "@/lib/infrastruktur/application-match";
 import { cached, TAGS } from "@/lib/cache";
 import { getDb } from "@/lib/db";
 import { chainStages, type ChainStage } from "./rules";
@@ -51,7 +52,7 @@ const CHAIN = `
     select x.process_business_id as pb, i.id from infrastructure_process_businesses x join pb on pb.id = x.process_business_id ${approved("infrastructures", "i", "i.id = x.infrastructure_id")}
     union select ap.pb, i.id from ap join infrastructure_applications x on x.application_id = ap.id ${approved("infrastructures", "i", "i.id = x.infrastructure_id")}
     union select ap.pb, i.id from ap join applications a on a.id = ap.id
-      join infrastructures i on i.period_id = $1 and i.status = 'approved' and lower(i.name) in (lower(a.cloud), lower(a.server), lower(a.splp), lower(a.jip))
+      join infrastructures i on i.period_id = $1 and i.status = 'approved' and ${applicationMatch}
   ),
   sec as (
     select ds.pb, sa.id from ds join datasets t on t.id = ds.id ${securityOf("t")}

@@ -14,6 +14,8 @@ import { useReferenceForm } from "@/components/reference/classification";
 import { raaFields } from "@/lib/reference/selection";
 import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
+import { DependencySuggestions } from "@/components/cms/dependency-suggestions";
+import { processSuggestions, inputProducers, institutions, type DataOption, type ServiceOption } from "@/lib/cms/dependencies";
 import { LinkPicker, type LinkOption } from "@/components/cms/link-picker";
 import { SuggestItem, flash } from "@/components/cms/probis-form";
 import { ReviewBadge } from "@/components/cms/review-badge";
@@ -32,7 +34,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import type { AplikasiSuggestion } from "@/lib/ai/aplikasi-suggest";
 import { basisLabel, basisOptions, infraFields, instansiPusat, kepemilikanLabel, kepemilikanOf, lisensiOptions, mesinOptions, bahasaOptions, type Basis, type Lisensi } from "@/lib/aplikasi/reference";
-import { flowCodes, flowLines, manualDataCodes, usedDataCodes } from "@/lib/aplikasi/data-flow";
+import { changeSuppliers, flowCodes, flowLines, manualDataCodes, savedSuppliers, supplierList, usedDataCodes } from "@/lib/aplikasi/data-flow";
 import type { AplikasiInput } from "@/lib/aplikasi/schema";
 import type { SecurityKey } from "@/lib/data/reference";
 import { type PeriodOptions } from "@/lib/probis/reference";
@@ -40,7 +42,7 @@ import type { AplikasiRecord } from "@/lib/types";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
-type Text = Exclude<keyof AplikasiInput, "probis" | "layanan" | "data" | "security">;
+type Text = Exclude<keyof AplikasiInput, "probis" | "layanan" | "data" | "security" | "supplier">;
 type Values = { [K in Text]-?: string } & { probis: string[]; layanan: string[]; data: string[]; security: Partial<Record<SecurityKey, string[]>> };
 
 const raaLabels: RefLabels = { ref: "RAA", l1: "jenis aplikasi", l2: "kelompok", l3: "sub-kelompok" };
@@ -68,7 +70,6 @@ const fromRecord = (r: AplikasiRecord | null, lockedOpd: string | null, activePe
   data: r ? manualDataCodes(r) : [],
   inputData: r?.inputData ?? "",
   outputData: r?.outputData ?? "",
-  supplier: r?.supplier ?? "",
   customer: r?.customer ?? "",
   cloud: r?.cloud ?? "",
   server: r?.server ?? "",
@@ -102,7 +103,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
   const panel = useRef<HTMLDivElement>(null);
 
   // Pilihan dependensi mengikuti periode (lintas OPD, milik unit operasional di atas); nama entri tertaut disimpan agar chip tetap terbaca.
-  const [options, setOptions] = useState<{ probis: LinkOption[]; layanan: LinkOption[]; data: LinkOption[]; infra: InfraOption[]; loaded: boolean }>(() => ({
+  const [options, setOptions] = useState<{ probis: LinkOption[]; layanan: ServiceOption[]; data: DataOption[]; infra: InfraOption[]; loaded: boolean }>(() => ({
     probis: record?.probis.map((p) => ({ code: p.id, name: p.name })) ?? [],
     layanan: record?.layanan.map((l) => ({ code: l.id, name: l.name })) ?? [],
     data: record?.data.map((d) => ({ code: d.id, name: d.name })) ?? [],
@@ -116,11 +117,20 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
     startDeps(async () => {
       const result = await listDependencyOptions(values.opd, values.period);
       if (!current || !result.ok) return;
-      const map = (list: { code: string; name: string; opd: string }[]) => list.map((x) => ({ code: x.code, name: x.name, hint: x.opd === values.opd ? undefined : opd.name(x.opd, values.period) }));
+      const map = <T extends LinkOption & { opd: string }>(list: T[]) => list.map((x) => ({ ...x, hint: x.opd === values.opd ? undefined : opd.name(x.opd, values.period) }));
       setOptions({ probis: map(result.data.probis), layanan: map(result.data.layanan), data: map(result.data.data), infra: result.data.infra, loaded: true });
     });
     return () => { current = false; };
   }, [values.opd, values.period, opd]);
+  const [supplierChanges, setSupplierChanges] = useState<ReturnType<typeof savedSuppliers> | null>(null);
+  const supplierSelection = supplierChanges ?? savedSuppliers(options.data, record);
+  const { manual: manualSuppliers, removed: ignoredSuppliers } = supplierSelection;
+  const producers = inputProducers(options.data, flowLines(values.inputData));
+  const { names: suppliers, value: supplier } = supplierList(producers.automatic, supplierSelection);
+  const selectSuppliers = (names: string[]) => {
+    setSupplierChanges(changeSuppliers(names, producers.automatic, manualSuppliers));
+    setErrors((e) => ({ ...e, supplier: "" }));
+  };
   const automaticData = flowCodes(values, new Set(options.data.map((d) => d.code)));
   const usedData = usedDataCodes(values.data, automaticData);
   /** Notulen: aplikasi wajib selaras proses bisnis yang sudah disetujui. */
@@ -178,7 +188,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
   const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
-      const result = await saveAplikasi({ ...values, data: usedData } as AplikasiInput, { id: record?.id, submit: mode === "submit" });
+      const result = await saveAplikasi({ ...values, supplier, data: usedData } as AplikasiInput, { id: record?.id, submit: mode === "submit" });
       if (!result.ok) {
         setErrors(result.fields ?? {});
         toast.error(result.error);
@@ -238,7 +248,9 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                     classification.changePeriod(v);
                     setResponse(null);
                     setOptions({ probis: [], layanan: [], data: [], infra: [], loaded: false });
-                    setValues((c) => ({ ...c, probis: [], layanan: [], data: [], inputData: "", outputData: "" }));
+                    setSupplierChanges({ manual: manualSuppliers, removed: [] });
+                    setValues((c) => ({ ...c, probis: [], layanan: [], data: [], inputData: "", outputData: "",
+                      cloud: "", server: "", splp: "", jip: "" }));
                   }}>
                     <SelectTrigger id="period" className="w-full">
                       <SelectValue />
@@ -391,6 +403,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                 <FieldLabel>← Proses bisnis terkait</FieldLabel>
                 <LinkPicker noun="proses bisnis" disabledText="Belum ada probis tervalidasi" options={options.probis} values={values.probis} loading={loadingDeps} disabled={noProbis} onChange={(v) => set("probis", v)} />
                 <FieldDescription>Hanya proses bisnis yang sudah tervalidasi Diskominfo.</FieldDescription>
+                <DependencySuggestions label="Saran dari layanan yang dipilih" options={processSuggestions(options, values)} onPick={(code) => set("probis", [...new Set([...values.probis, code])])} />
                 <FieldError>{errors.probis}</FieldError>
               </Field>
               <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
@@ -422,7 +435,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
           </CardContent>
         </Card>
 
-        <Collapsible title="Aliran data" hint="Inputan & luaran dari modul Data, supplier dari instansi" filled={[values.inputData, values.supplier, values.outputData, values.customer].filter(Boolean).length}>
+        <Collapsible title="Aliran data" hint="Inputan & luaran dari modul Data, supplier dari instansi" filled={[values.inputData, suppliers.length, values.outputData, values.customer].filter(Boolean).length}>
           <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
             {(
               [
@@ -436,15 +449,25 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
                 <LinkPicker
                   noun={noun}
                   disabledText="Pilih periode dulu"
-                  options={withLegacy(list, flowLines(values[key]))}
-                  values={flowLines(values[key])}
+                  options={withLegacy(list, key === "supplier" ? suppliers : flowLines(values[key]))}
+                  values={key === "supplier" ? suppliers : flowLines(values[key])}
                   loading={noun === "data" && loadingDeps}
                   disabled={false}
                   onChange={(v) => {
+                    if (key === "supplier") return selectSuppliers(v);
+                    if (key === "inputData") {
+                      const next = inputProducers(options.data, v);
+                      setSupplierChanges({ manual: manualSuppliers, removed: ignoredSuppliers.filter((name) => next.automatic.includes(name)) });
+                    }
                     set(key, v.join("\n"));
                     if (noun === "data") setErrors((e) => ({ ...e, data: "" }));
                   }}
                 />
+                {key === "supplier" && <>
+                  <FieldDescription>Produsen inputan terisi otomatis. Anda bisa menghapus atau menambah instansi.</FieldDescription>
+                  <DependencySuggestions label="Saran dari produsen inputan" options={institutions([...ignoredSuppliers, ...producers.suggestions], suppliers).map((name) => ({ code: name, name }))}
+                    onPick={(name) => selectSuppliers([...suppliers, name])} />
+                </>}
               </Field>
             ))}
             <Field data-field="customer" data-sec className="rounded-lg">
@@ -460,29 +483,35 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
               // Server boleh menunjuk perangkat keras server atau fasilitas komputasi tempat aplikasi berjalan.
               const kinds: string[] = f.key === "server" ? ["server", "fasilitas"] : [f.key];
               const list = options.infra.filter((o) => kinds.includes(o.jenis));
+              const owner = (o: InfraOption) => [kinds.length > 1 ? o.jenis : "", opd.name(o.opd, values.period) || o.opd].filter(Boolean).join(" · ");
               const value = values[f.key];
+              const selected = list.find((o) => o.code === value);
+              const matches = value && !selected ? list.filter((o) => o.name.trim().toLowerCase() === value.trim().toLowerCase()) : [];
               return (
                 <Field key={f.key} data-field={f.key} data-sec className="rounded-lg">
                   <FieldLabel htmlFor={f.key}>→ {f.label}</FieldLabel>
                   <Select value={value || NONE} onValueChange={(v) => set(f.key, v === NONE ? "" : v)}>
-                    <SelectTrigger id={f.key} className="w-full">
+                    <SelectTrigger id={f.key} className="h-auto min-h-9 w-full text-left whitespace-normal">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={NONE}>Tidak memakai</SelectItem>
                       {list.map((o) => (
-                        <SelectItem key={o.code} value={o.name}>
-                          {o.name}
-                          {kinds.length > 1 && <span className="text-xs text-muted-foreground">({o.jenis === "fasilitas" ? "fasilitas" : "server"})</span>}
+                        <SelectItem key={o.code} value={o.code}>
+                          {o.name} · {o.code}
+                          <span className="text-xs text-muted-foreground">({owner(o)})</span>
                         </SelectItem>
                       ))}
-                      {value && !list.some((o) => o.name === value) && (
+                      {value && !selected && (
                         <SelectItem value={value}>
                           {value} <span className="text-xs text-muted-foreground">(teks lama)</span>
                         </SelectItem>
                       )}
                     </SelectContent>
                   </Select>
+                  {matches.length > 0 && <DependencySuggestions
+                    label={matches.length > 1 ? "Nama ini dipakai beberapa komponen. Pilih kode yang sesuai." : "Gunakan kode komponen agar tautan tetap berlaku saat nama berubah."}
+                    options={matches.map((o) => ({ code: o.code, name: `${o.name} · ${owner(o)}` }))} onPick={(code) => set(f.key, code)} />}
                   {options.loaded && !list.length && <FieldDescription>Belum ada komponen {f.label.toLowerCase()} di periode ini.</FieldDescription>}
                 </Field>
               );
@@ -498,11 +527,11 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
           <Button asChild variant="ghost" className="mr-auto">
             <Link href="/cms/aplikasi">Batal</Link>
           </Button>
-          <Button type="button" variant="outline" loading={saving && savingMode === "draft"} disabled={saving} onClick={() => submit("draft")}>
+          <Button type="button" variant="outline" loading={saving && savingMode === "draft"} disabled={saving || (loadingDeps && !!values.inputData)} onClick={() => submit("draft")}>
             Simpan draf
           </Button>
           {(!record || record.status === "draft" || record.status === "rejected") && (
-            <Button type="button" loading={saving && savingMode === "submit"} disabled={saving} onClick={() => submit("submit")}>
+            <Button type="button" loading={saving && savingMode === "submit"} disabled={saving || (loadingDeps && !!values.inputData)} onClick={() => submit("submit")}>
               {!(saving && savingMode === "submit") && <Icon icon={SentIcon} size={16} />}
               Ajukan verifikasi
             </Button>
@@ -556,7 +585,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
       </Card>
 
       {classification.confirmation}
-      <UnsavedGuard values={values} saved={!!done} />
+      <UnsavedGuard values={{ ...values, supplierChanges }} saved={!!done} />
 
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/aplikasi", !!done?.submitted, values.period, record?.status))}>
         <DialogContent className="text-center sm:max-w-sm">
@@ -564,7 +593,7 @@ export function AplikasiForm({ record, lockedOpd, periods: { periods, active } }
           <DialogTitle>{done?.submitted ? "Aplikasi diajukan" : "Draf tersimpan"}</DialogTitle>
           <DialogDescription>{done?.submitted ? "Menunggu verifikasi Verifikator Aplikasi Diskominfo." : `${values.name} — ${opd.name(values.opd, values.period)}`}</DialogDescription>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" onClick={() => (record ? router.push(`/cms/aplikasi/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
+            <Button variant="outline" onClick={() => (record ? router.push(`/cms/aplikasi/${record.id}`) : (setDone(null), setSupplierChanges(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push(savedListHref("/cms/aplikasi", !!done?.submitted, values.period, record?.status))}>

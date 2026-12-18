@@ -7,7 +7,7 @@ import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
 import { deleteWithAudit } from "@/lib/cms/audit";
 import type { AplikasiRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
-import { kepemilikanOf } from "./reference";
+import { infraFields, kepemilikanOf } from "./reference";
 import { flowCodes, usedDataCodes, usedDataLinks } from "./data-flow";
 import type { AplikasiValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
@@ -68,6 +68,8 @@ const SELECT = `
   select a.id, a.code, a.name, a.description, a.function_desc, a.output, a.db_engine, a.basis, a.license, a.language, a.framework,
          o.code as opd_code, coalesce(op.name, o.name) as opd_name, o.id as opd_id, coalesce(dv.code, a.developer) as developer, dv.code as developer_opd,
          a.input_data, a.output_data, a.supplier, a.customer, a.cloud, a.server, a.splp, a.jip,
+         (select json_object_agg(i.code, i.name) from infrastructures i
+          where i.period_id = a.period_id and i.code in (a.cloud, a.server, a.splp, a.jip) and i.status <> 'rejected') as infra_names,
          ap.name as period, a.status::text as status, a.security, a.raa_l4, a.raa_l5, a.updated_at, a.is_sample, a.raa_review,
          ${RAA_SQL},
          ${LINKS_SQL}
@@ -88,6 +90,7 @@ type Row = Record<string, string | null> & {
   layanan: Link[];
   data: Link[];
   data_names: Record<string, string>;
+  infra_names: Record<string, string>;
 };
 
 const toRecord = (r: Row): AplikasiRecord => ({
@@ -122,6 +125,7 @@ const toRecord = (r: Row): AplikasiRecord => ({
   outputData: r.output_data,
   supplier: r.supplier,
   customer: r.customer,
+  infraNames: r.infra_names ?? {},
   cloud: r.cloud,
   server: r.server,
   splp: r.splp,
@@ -190,17 +194,24 @@ async function loadAplikasiSummary(opdId: string | null, period: string | null) 
  * Pilihan dependensi pada satu periode: proses bisnis yang sudah disetujui (aplikasi wajib selaras probis),
  * layanan, dan data. Semuanya lintas OPD; milik unit operasional ditaruh paling atas.
  */
-export async function dependencyOptions(opd: string, period: string) {
-  const query = (table: string, extra = "") =>
+export async function dependencyOptions(opd: string, period: string, readAll = false) {
+  const query = (table: string, extra = "", metadata = "") =>
     db().query(
-      `select t.code, t.name, o.code as opd from ${table} t join opd o on o.id = t.opd_id join architecture_periods ap on ap.id = t.period_id
+      `select t.code, t.name, o.code as opd ${metadata} from ${table} t join opd o on o.id = t.opd_id join architecture_periods ap on ap.id = t.period_id
        where ap.name = $1 ${extra} order by (o.code = $2) desc, t.code`,
-      [period, opd],
+      metadata ? [period, opd, readAll] : [period, opd],
     );
   const [probis, layanan, data, infra] = await Promise.all([
     query("process_businesses", "and t.status = 'approved'"),
-    query("services"),
-    query("datasets"),
+    query("services", "", `, array(
+      select pb.code from service_process_businesses sp join process_businesses pb on pb.id = sp.process_business_id
+      where sp.service_id = t.id and pb.period_id = t.period_id and pb.status = 'approved'
+        and (t.status = 'approved' or o.code = $2 or $3::boolean)
+    ) as probis`),
+    query("datasets", "", `, case when t.status = 'approved' or o.code = $2 or $3::boolean then
+      (select coalesce(op.name, po.name) from opd po left join opd_periods op on op.opd_id = po.id and op.period_id = t.period_id
+       where po.id = t.producer_opd_id) end as producer,
+      case when t.status = 'approved' or o.code = $2 or $3::boolean then t.producer end as legacy_producer`),
     // Komponen infrastruktur untuk kolom komputasi awan, server (atau fasilitas tempatnya), SPLP, dan JIP.
     db().query(
       `select t.code, t.name, t.kind, o.code as opd from infrastructures t join opd o on o.id = t.opd_id join architecture_periods ap on ap.id = t.period_id
@@ -208,11 +219,16 @@ export async function dependencyOptions(opd: string, period: string) {
       [period],
     ),
   ]);
-  const map = (rows: Record<string, string>[]) => rows.map((r) => ({ code: r.code!, name: r.name!, opd: r.opd! }));
-  return { probis: map(probis.rows), layanan: map(layanan.rows), data: map(data.rows), infra: infra.rows.map((r) => ({ code: r.code as string, name: r.name as string, opd: r.opd as string, jenis: r.kind as string })) };
+  const option = (r: Record<string, string>) => ({ code: r.code!, name: r.name!, opd: r.opd! });
+  return {
+    probis: probis.rows.map(option),
+    layanan: layanan.rows.map((r) => ({ ...option(r), probis: r.probis as string[] })),
+    data: data.rows.map((r) => ({ ...option(r), producer: r.producer as string | null, legacyProducer: r.legacy_producer as string | null })),
+    infra: infra.rows.map((r) => ({ ...option(r), jenis: r.kind as string })),
+  };
 }
 
-async function ids(client: PoolClient, v: Pick<AplikasiValues, "opd" | "period" | "raa" | "probis" | "layanan" | "data" | "inputData" | "outputData" | "pengembang">, batch?: ImportBatch) {
+async function ids(client: PoolClient, v: AplikasiValues, batch?: ImportBatch) {
   const read = batch?.lookup ?? ((sql: string, params: unknown[]) => client.query(sql, params));
   const { rows } = await read(
     `select (select id from opd where code = $1) as opd_id,
@@ -230,6 +246,16 @@ async function ids(client: PoolClient, v: Pick<AplikasiValues, "opd" | "period" 
   const pick = (table: string, codes: string[], cols = "id, code") =>
     codes.length ? read(`select ${cols} from ${table} where period_id = $1 and code = any($2)`, [found.period_id, codes]) : Promise.resolve({ rows: [] as Record<string, string>[] });
   // Berurutan: satu klien transaksi tidak boleh menjalankan kueri paralel.
+  // Kode dari pilihan CMS harus merujuk komponen yang sesuai. Nama bebas lama tetap bisa dibaca.
+  const references = infraFields.flatMap(({ key, label }) => {
+    const code = v[key];
+    return code?.startsWith("GSK-INF ") ? [{ key, label, code }] : [];
+  });
+  const infra = await pick("infrastructures", references.map((r) => r.code), "code, kind, status");
+  for (const { code, key, label } of references) {
+    const match = infra.rows.find((row) => row.code === code && (row.kind === key || (key === "server" && row.kind === "fasilitas")));
+    if (!match || match.status === "rejected") throw new Error(`${label} ${code} tidak tersedia di periode ${v.period}. Pilih komponen lain.`);
+  }
   const probis = await pick("process_businesses", v.probis, "id, code, status::text as status");
   const layanan = await pick("services", v.layanan);
   // Kode eksplisit wajib ditemukan. Teks aliran lama yang tidak cocok tidak dibuatkan relasi.

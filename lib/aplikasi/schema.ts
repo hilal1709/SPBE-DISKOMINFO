@@ -46,7 +46,8 @@ export function makeAplikasiInput(raa: RabIndex, { referencesOnly = false } = {}
       data: codes("data"),
       inputData: optionalText,
       outputData: optionalText,
-      supplier: optionalText,
+      // Form dapat menyimpan daftar kosong secara eksplisit setelah semua supplier otomatis dilepas.
+      supplier: z.string().trim().max(2000).optional().transform((v) => v ?? null),
       customer: optionalText,
       cloud: shortText,
       server: shortText,

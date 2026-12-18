@@ -52,7 +52,7 @@ export function LinkPicker({
                 {options.map((o) => (
                   <CommandItem key={o.code} value={`${o.code} ${o.name} ${o.hint ?? ""}`} data-checked={values.includes(o.code)} disabled={automatic?.has(o.code)} onSelect={() => toggle(o.code)}>
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 wrap-anywhere">
-                      <span className="text-xs text-muted-foreground tabular-nums">{o.code}</span>
+                      {o.name !== o.code && <span className="text-xs text-muted-foreground tabular-nums">{o.code}</span>}
                       <span className="flex-auto basis-40">{o.name}</span>
                       {automatic?.has(o.code) ? <span className="text-[11px]">Otomatis</span> : o.hint && <span className="text-[11px] text-muted-foreground">{o.hint}</span>}
                     </span>
@@ -67,8 +67,10 @@ export function LinkPicker({
         <ul className="flex flex-wrap gap-1.5">
           {values.map((code) => (
             <li key={code} className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-brand-teal/15 py-1 pr-1 pl-3 text-xs">
-              <span className="max-w-[60%] wrap-anywhere text-muted-foreground tabular-nums">{code}</span>
-              <span className="min-w-0 truncate font-medium">{name(code) ?? ""}</span>
+              {name(code) === code ? <span className="min-w-0 wrap-anywhere font-medium">{code}</span> : <>
+                <span className="max-w-[60%] wrap-anywhere text-muted-foreground tabular-nums">{code}</span>
+                <span className="min-w-0 truncate font-medium">{name(code) ?? ""}</span>
+              </>}
               {automatic?.has(code) ? (
                 <span className="shrink-0 py-0.5 pr-1.5 text-[11px] text-muted-foreground">Otomatis</span>
               ) : (

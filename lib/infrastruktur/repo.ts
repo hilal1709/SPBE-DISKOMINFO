@@ -1,3 +1,4 @@
+import { applicationMatch } from "@/lib/infrastruktur/application-match";
 import { getDb } from "@/lib/db";
 import type { Infrastruktur } from "@/lib/types";
 import { RAI_JOIN, RAI_SQL } from "./cms-repo";
@@ -18,7 +19,7 @@ const PUBLIC_LINKS = `
             from applications a
             where a.period_id = i.period_id and a.status = 'approved'
               and (exists (select 1 from infrastructure_applications x where x.infrastructure_id = i.id and x.application_id = a.id)
-                   or lower(i.name) in (lower(a.cloud), lower(a.server), lower(a.splp), lower(a.jip)))), '[]') as aplikasi,
+                   or ${applicationMatch})), '[]') as aplikasi,
   coalesce((select json_agg(json_build_object('id', d.code, 'name', d.name) order by d.code)
             from infrastructure_datasets x join datasets d on d.id = x.dataset_id
             where x.infrastructure_id = i.id and d.status = 'approved'), '[]') as data,

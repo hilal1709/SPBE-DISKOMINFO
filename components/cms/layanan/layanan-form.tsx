@@ -13,6 +13,8 @@ import { useReferenceForm } from "@/components/reference/classification";
 import { ralFields } from "@/lib/reference/selection";
 import type { RefLabels } from "@/components/blocks/ref-picker";
 import { Segmented } from "@/components/blocks/segmented";
+import { DependencySuggestions } from "@/components/cms/dependency-suggestions";
+import { processAffairs } from "@/lib/cms/dependencies";
 import { LinkPicker } from "@/components/cms/link-picker";
 import { SuggestItem, flash } from "@/components/cms/probis-form";
 import { ReviewBadge } from "@/components/cms/review-badge";
@@ -39,7 +41,7 @@ import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
 type Values = { [K in Exclude<keyof LayananInput, "probis">]-?: string } & { probis: string[] };
-type ProbisOption = { code: string; name: string };
+type ProbisOption = { code: string; name: string; rab2?: string | null };
 
 const ralLabels: RefLabels = { ref: "RAL", l1: "jenis layanan", l2: "urusan", l3: "sub-urusan" };
 const NONE = "__none";
@@ -89,15 +91,33 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
   const [loadingProbis, startProbis] = useTransition();
   useEffect(() => {
     if (!values.opd || !values.period) return;
+    let current = true;
     startProbis(async () => {
       const result = await listProbisOptions(values.opd, values.period);
-      if (result.ok) setProbisOptions(result.data);
+      if (current && result.ok) setProbisOptions(result.data);
     });
+    return () => { current = false; };
   }, [values.opd, values.period]);
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
     setErrors((e) => ({ ...e, [key]: "" }));
+  };
+  const [manualAffair, setManualAffair] = useState(false);
+  const affairs = processAffairs(probisOptions, values.probis, rab.level(2, true));
+  const rab2 = manualAffair || values.rab2 ? values.rab2 : affairs.automatic;
+  const chooseAffair = (code: string) => {
+    setManualAffair(true);
+    set("rab2", code === NONE ? "" : code);
+  };
+  const changeProcesses = (codes: string[]) => {
+    if (!manualAffair && values.rab2 === affairs.automatic) set("rab2", "");
+    set("probis", codes);
+  };
+  const resetProcesses = () => {
+    changeProcesses([]);
+    setProbisOptions([]);
+    setManualAffair(false);
   };
   const field = (key: keyof Values) => form.current?.querySelector(`[data-field="${key}"]`) ?? null;
 
@@ -147,7 +167,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
   const submit = (mode: "draft" | "submit") => classification.confirmRemoval(mode === "submit", () => {
     setSavingMode(mode);
     startSaving(async () => {
-      const result = await saveLayanan(values as LayananInput, { id: record?.id, submit: mode === "submit" });
+      const result = await saveLayanan({ ...values, rab2 } as LayananInput, { id: record?.id, submit: mode === "submit" });
       if (!result.ok) {
         setErrors(result.fields ?? {});
         toast.error(result.error);
@@ -186,7 +206,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field data-field="opd" data-invalid={!!errors.opd || undefined}>
                   <FieldLabel htmlFor="opd">Unit pelaksana (Perangkat Daerah)</FieldLabel>
-                  <Select value={values.opd || undefined} onValueChange={(v) => (set("opd", v), set("probis", []))} disabled={!!lockedOpd}>
+                  <Select value={values.opd || undefined} onValueChange={(v) => (set("opd", v), resetProcesses())} disabled={!!lockedOpd}>
                     <SelectTrigger id="opd" className="w-full" aria-invalid={!!errors.opd || undefined}>
                       <SelectValue placeholder="Pilih Perangkat Daerah" />
                     </SelectTrigger>
@@ -204,7 +224,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
                   <Select value={values.period} onValueChange={(period) => {
                     classification.changePeriod(period);
                     setResponse(null);
-                    set("probis", []);
+                    resetProcesses();
                     const next = rabs.forPeriod(period);
                     const urusan = next.byCode.get(values.rab2);
                     if (urusan?.level !== 2 || !next.active(urusan)) set("rab2", "");
@@ -255,7 +275,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field data-field="rab2" data-invalid={!!errors.rab2 || undefined} className="rounded-lg">
                   <FieldLabel htmlFor="rab2">Urusan pemerintahan (RAB Level 2)</FieldLabel>
-                  <Select value={values.rab2 || NONE} onValueChange={(v) => set("rab2", v === NONE ? "" : v)}>
+                  <Select value={rab2 || NONE} onValueChange={chooseAffair}>
                     <SelectTrigger id="rab2" className="h-auto min-h-9 w-full text-left whitespace-normal" aria-invalid={!!errors.rab2 || undefined}>
                       <SelectValue />
                     </SelectTrigger>
@@ -268,6 +288,8 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
                       ))}
                     </SelectContent>
                   </Select>
+                  {rab2 && rab2 === affairs.automatic && !manualAffair && <FieldDescription>Mengikuti proses bisnis yang dilayani. Bisa diubah.</FieldDescription>}
+                  <DependencySuggestions label="Saran dari proses bisnis" options={affairs.choices.filter((o) => o.code !== rab2)} onPick={chooseAffair} />
                   <FieldError>{errors.rab2}</FieldError>
                 </Field>
                 <Field data-field="kl" className="rounded-lg">
@@ -336,7 +358,14 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
           </CardHeader>
           <CardContent>
             <Field data-field="probis" data-invalid={!!errors.probis || undefined} className="rounded-lg">
-              <LinkPicker noun="proses bisnis" disabledText="Pilih Perangkat Daerah dulu" options={probisOptions} values={values.probis} loading={loadingProbis} disabled={!values.opd} onChange={(v) => set("probis", v)} />
+              <LinkPicker noun="proses bisnis" disabledText="Pilih Perangkat Daerah dulu" options={probisOptions} values={values.probis} loading={loadingProbis} disabled={!values.opd} onChange={changeProcesses} />
+              {affairs.choices.length > 0 && (
+                <FieldDescription>
+                  {rab2 && rab2 === affairs.automatic && !manualAffair
+                    ? `Urusan pemerintahan mengikuti ${affairs.choices[0].name}.`
+                    : "Periksa pilihan urusan pemerintahan di bagian Klasifikasi."}
+                </FieldDescription>
+              )}
               <FieldError>{errors.probis}</FieldError>
             </Field>
           </CardContent>
@@ -346,11 +375,11 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
           <Button asChild variant="ghost" className="mr-auto">
             <Link href="/cms/layanan">Batal</Link>
           </Button>
-          <Button type="button" variant="outline" loading={saving && savingMode === "draft"} disabled={saving} onClick={() => submit("draft")}>
+          <Button type="button" variant="outline" loading={saving && savingMode === "draft"} disabled={saving || (loadingProbis && values.probis.length > 0)} onClick={() => submit("draft")}>
             Simpan draf
           </Button>
           {(!record || record.status === "draft" || record.status === "rejected") && (
-            <Button type="button" loading={saving && savingMode === "submit"} disabled={saving} onClick={() => submit("submit")}>
+            <Button type="button" loading={saving && savingMode === "submit"} disabled={saving || (loadingProbis && values.probis.length > 0)} onClick={() => submit("submit")}>
               {!(saving && savingMode === "submit") && <Icon icon={SentIcon} size={16} />}
               Ajukan verifikasi
             </Button>
@@ -413,7 +442,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
       </Card>
 
       {classification.confirmation}
-      <UnsavedGuard values={values} saved={!!done} />
+      <UnsavedGuard values={{ ...values, manualAffair }} saved={!!done} />
 
       <Dialog open={!!done} onOpenChange={(open) => !open && router.push(savedListHref("/cms/layanan", !!done?.submitted, values.period, record?.status))}>
         <DialogContent className="text-center sm:max-w-sm">
@@ -421,7 +450,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
           <DialogTitle>{done?.submitted ? "Layanan diajukan" : "Draf tersimpan"}</DialogTitle>
           <DialogDescription>{done?.submitted ? "Menunggu verifikasi Bagian Organisasi." : `${values.name} — ${opd.name(values.opd, values.period)}`}</DialogDescription>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
-            <Button variant="outline" onClick={() => (record ? router.push(`/cms/layanan/${record.id}`) : (setDone(null), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
+            <Button variant="outline" onClick={() => (record ? router.push(`/cms/layanan/${record.id}`) : (setDone(null), setManualAffair(false), setValues(fromRecord(null, lockedOpd, active)), setResponse(null)))}>
               {record ? "Tetap di sini" : "Tambah lagi"}
             </Button>
             <Button onClick={() => router.push(savedListHref("/cms/layanan", !!done?.submitted, values.period, record?.status))}>

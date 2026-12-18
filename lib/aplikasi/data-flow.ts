@@ -1,4 +1,5 @@
 import { matchRefs, type DepRef } from "@/lib/data/import";
+import { inputProducers, institutions, type DataOption } from "@/lib/cms/dependencies";
 
 /**
  * Kolom aliran data aplikasi (inputan & luaran data) menyimpan kode data dipisah baris; isian lama dari sebelum
@@ -7,6 +8,28 @@ import { matchRefs, type DepRef } from "@/lib/data/import";
 export const flowLines = (value: string | null | undefined) => (value ?? "").split("\n").map((v) => v.trim()).filter(Boolean);
 
 type Flow = { inputData?: string | null; outputData?: string | null };
+
+/** NULL berarti supplier belum diisi. Daftar tersimpan (termasuk kosong) menghormati koreksi operator. */
+export function savedSuppliers(options: DataOption[], record?: (Flow & { supplier?: string | null }) | null) {
+  const original = inputProducers(options, flowLines(record?.inputData)).automatic;
+  const saved = flowLines(record?.supplier);
+  return {
+    manual: institutions(saved, original),
+    removed: record?.supplier == null ? [] : institutions(original, saved),
+  };
+}
+
+export function changeSuppliers(selected: string[], producers: string[], manual: string[]) {
+  // Instansi yang ditambahkan sebelum inputan dipilih tetap merupakan tambahan manual.
+  const onlyAutomatic = institutions(producers, manual);
+  return { manual: institutions(selected, onlyAutomatic), removed: institutions(producers, selected) };
+}
+
+export function supplierList(producers: string[], selection: ReturnType<typeof savedSuppliers>) {
+  const automatic = institutions(producers, selection.removed);
+  const names = institutions([...automatic, ...selection.manual]);
+  return { names, value: names.length || selection.removed.length ? names.join("\n") : undefined };
+}
 
 /** Teks lama tetap ada di aliran, tetapi hanya kode data periode ini yang menjadi dependensi. */
 export function flowCodes(flow: Flow, available?: ReadonlySet<string>) {

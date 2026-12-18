@@ -110,7 +110,7 @@ export function AplikasiDetail({ record, actor, onClose }: { record: AplikasiRec
         <DetailSection title="Aliran data">
           <div className="grid gap-2 sm:grid-cols-2">
             <DetailField label="← Inputan data" value={flowLabels(record.inputData, record.dataNames).join("; ") || "—"} />
-            <DetailField label="→ Supplier data" value={record.supplier ?? "—"} />
+            <DetailField label="→ Supplier data" value={record.supplier || "—"} />
             <DetailField label="→ Luaran data" value={flowLabels(record.outputData, record.dataNames).join("; ") || "—"} />
             <DetailField label="→ Customer data" value={record.customer ?? "—"} />
           </div>
@@ -119,7 +119,7 @@ export function AplikasiDetail({ record, actor, onClose }: { record: AplikasiRec
       <DetailSection title="Infrastruktur">
         <div className="grid gap-2 sm:grid-cols-2">
           {infraFields.map((f) => (
-            <DetailField key={f.key} label={f.label} value={record[f.key] ?? "Tidak memakai"} />
+            <DetailField key={f.key} label={f.label} value={record.infraNames?.[record[f.key] ?? ""] ?? record[f.key] ?? "Tidak memakai"} />
           ))}
         </div>
       </DetailSection>

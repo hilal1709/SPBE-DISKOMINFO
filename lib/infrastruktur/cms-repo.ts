@@ -1,3 +1,4 @@
+import { applicationMatch } from "@/lib/infrastruktur/application-match";
 import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
 import { linkFormReference } from "@/lib/reference/link-form";
@@ -43,10 +44,13 @@ export const LINKS_SQL = `
             where x.infrastructure_id = i.id), '[]') as relasi,
   coalesce((select json_agg(json_build_object('id', t.code, 'name', t.name, 'jenis', t.kind) order by t.kind, t.code)
             from infrastructure_links x join infrastructures t on t.id = x.infrastructure_id
-            where x.target_id = i.id), '[]') as terhubung,
+            where x.target_id = i.id and t.period_id = i.period_id), '[]') as terhubung,
   coalesce((select json_agg(json_build_object('id', a.code, 'name', a.name) order by a.code)
             from infrastructure_applications x join applications a on a.id = x.application_id
-            where x.infrastructure_id = i.id), '[]') as aplikasi,
+            where x.infrastructure_id = i.id and a.period_id = i.period_id), '[]') as aplikasi,
+  coalesce((select json_agg(json_build_object('id', a.code, 'name', a.name) order by a.code)
+            from applications a where (a.status = 'approved' or (a.opd_id = i.opd_id and a.status <> 'rejected'))
+              and ${applicationMatch}), '[]') as automatic_apps,
   coalesce((select json_agg(json_build_object('id', d.code, 'name', d.name) order by d.code)
             from infrastructure_datasets x join datasets d on d.id = x.dataset_id
             where x.infrastructure_id = i.id), '[]') as data,
@@ -87,6 +91,7 @@ type Row = Record<string, string | null> & {
   relasi: InfraLink[];
   terhubung: InfraLink[];
   aplikasi: Link[];
+  automatic_apps: Link[];
   data: Link[];
   probis: Link[];
 };
@@ -113,7 +118,9 @@ const toRecord = (r: Row): InfrastrukturRecord => ({
   raiL5: r.rai_l5,
   relasi: r.relasi,
   terhubung: r.terhubung,
-  aplikasi: r.aplikasi,
+  aplikasi: [...new Map([...r.aplikasi, ...r.automatic_apps].map((app) => [app.id, app])).values()],
+  aplikasiManual: r.aplikasi.map((a) => a.id),
+  aplikasiOtomatis: r.automatic_apps.map((a) => a.id),
   data: r.data,
   probis: r.probis,
   security: r.security ?? {},

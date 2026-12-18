@@ -154,7 +154,7 @@ async function loadDataSummary(opdId: string | null, period: string | null) {
 }
 
 /** Pilihan dependensi pada satu periode: probis milik OPD wali data, dan seluruh layanan periode itu. */
-export async function dependencyOptions(opd: string, period: string) {
+export async function dependencyOptions(opd: string, period: string, readAll = false) {
   const [probis, layanan] = await Promise.all([
     db().query(
       `select pb.code, pb.name from process_businesses pb join opd o on o.id = pb.opd_id join architecture_periods ap on ap.id = pb.period_id
@@ -162,14 +162,18 @@ export async function dependencyOptions(opd: string, period: string) {
       [opd, period],
     ),
     db().query(
-      `select s.code, s.name, o.code as opd from services s join opd o on o.id = s.opd_id join architecture_periods ap on ap.id = s.period_id
+      `select s.code, s.name, o.code as opd,
+              array(select pb.code from service_process_businesses sp join process_businesses pb on pb.id = sp.process_business_id
+                    where sp.service_id = s.id and pb.period_id = s.period_id and pb.opd_id = (select id from opd where code = $2)
+                      and (s.status = 'approved' or o.code = $2 or $3::boolean)) as probis
+       from services s join opd o on o.id = s.opd_id join architecture_periods ap on ap.id = s.period_id
        where ap.name = $1 order by (o.code = $2) desc, s.code`,
-      [period, opd],
+      [period, opd, readAll],
     ),
   ]);
   return {
     probis: probis.rows.map((r) => ({ code: r.code as string, name: r.name as string })),
-    layanan: layanan.rows.map((r) => ({ code: r.code as string, name: r.name as string, opd: r.opd as string })),
+    layanan: layanan.rows.map((r) => ({ code: r.code as string, name: r.name as string, opd: r.opd as string, probis: r.probis as string[] })),
   };
 }
 

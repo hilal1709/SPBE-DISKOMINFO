@@ -107,7 +107,7 @@ export async function getLayananReviews(id: string) {
 }
 
 /** Pilihan "Proses bisnis yang dilayani": probis OPD pada periode yang sama. */
-export async function listProbisOptions(opd: string, period: string): Promise<ActionResult<{ code: string; name: string }[]>> {
+export async function listProbisOptions(opd: string, period: string): Promise<ActionResult<Awaited<ReturnType<typeof repo.probisOptions>>>> {
   try {
     arg(opdCode, opd);
     arg(periodName, period);

@@ -119,7 +119,7 @@ export async function listDependencyOptions(opd: string, period: string): Promis
     const locked = can.lockedOpd(actor);
     if (locked && (await opdIdOf(opd)) !== locked) throw new Error("Anda hanya dapat melihat data OPD Anda.");
     if (!period) return { ok: true, data: { probis: [], layanan: [], data: [], infra: [] } };
-    return { ok: true, data: await repo.dependencyOptions(opd, period) };
+    return { ok: true, data: await repo.dependencyOptions(opd, period, can.readAll(actor)) };
   } catch (error) {
     return fail(error);
   }

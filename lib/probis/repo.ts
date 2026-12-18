@@ -553,7 +553,7 @@ export type RelationshipItem = {
  * Get Probis dengan semua M2M relationships (layanan, data, aplikasi, infrastruktur).
  * Digunakan di detail page untuk tampilkan relationships.
  */
-export async function getProbisWithRelationships(id: string): Promise<
+export async function getProbisWithRelationships(id: string, scope: string | null): Promise<
   (ProbisRecord & {
     periodId: string;
     layanan: RelationshipItem[];
@@ -563,22 +563,22 @@ export async function getProbisWithRelationships(id: string): Promise<
   }) | null
 > {
   const query = `
-    ${SELECT},
+    select pb.*,
     coalesce((
       select json_agg(json_build_object('id', s.id, 'code', s.code, 'name', s.name, 'status', s.status::text, 'opdName', coalesce(sop.name, so.name)) order by s.code)
       from service_process_businesses spb
       join services s on s.id = spb.service_id
       join opd so on so.id = s.opd_id
       left join opd_periods sop on sop.opd_id = so.id and sop.period_id = s.period_id
-      where spb.process_business_id = pb.id and s.period_id = pb.period_id
+      where spb.process_business_id = pb.id and s.period_id = pb.period_id and ($2::uuid is null or s.opd_id = $2)
     ), '[]') as layanan,
     coalesce((
-      select json_agg(json_build_object('id', d.id, 'code', d.code, 'name', d.name, 'status', d.status::text, 'opdName', coalesce(dop.name, do.name)) order by d.code)
+      select json_agg(json_build_object('id', d.id, 'code', d.code, 'name', d.name, 'status', d.status::text, 'opdName', coalesce(dop.name, d_owner.name)) order by d.code)
       from dataset_process_businesses dpb
       join datasets d on d.id = dpb.dataset_id
-      join opd do on do.id = d.opd_id
-      left join opd_periods dop on dop.opd_id = do.id and dop.period_id = d.period_id
-      where dpb.process_business_id = pb.id and d.period_id = pb.period_id
+      join opd d_owner on d_owner.id = d.opd_id
+      left join opd_periods dop on dop.opd_id = d_owner.id and dop.period_id = d.period_id
+      where dpb.process_business_id = pb.id and d.period_id = pb.period_id and ($2::uuid is null or d.opd_id = $2)
     ), '[]') as data,
     coalesce((
       select json_agg(json_build_object('id', a.id, 'code', a.code, 'name', a.name, 'status', a.status::text, 'opdName', coalesce(aop.name, ao.name)) order by a.code)
@@ -586,7 +586,7 @@ export async function getProbisWithRelationships(id: string): Promise<
       join applications a on a.id = apb.application_id
       join opd ao on ao.id = a.opd_id
       left join opd_periods aop on aop.opd_id = ao.id and aop.period_id = a.period_id
-      where apb.process_business_id = pb.id and a.period_id = pb.period_id
+      where apb.process_business_id = pb.id and a.period_id = pb.period_id and ($2::uuid is null or a.opd_id = $2)
     ), '[]') as aplikasi,
     coalesce((
       select json_agg(json_build_object('id', i.id, 'code', i.code, 'name', i.name, 'status', i.status::text, 'opdName', coalesce(iop.name, io.name)) order by i.code)
@@ -594,12 +594,12 @@ export async function getProbisWithRelationships(id: string): Promise<
       join infrastructures i on i.id = ipb.infrastructure_id
       join opd io on io.id = i.opd_id
       left join opd_periods iop on iop.opd_id = io.id and iop.period_id = i.period_id
-      where ipb.process_business_id = pb.id and i.period_id = pb.period_id
+      where ipb.process_business_id = pb.id and i.period_id = pb.period_id and ($2::uuid is null or i.opd_id = $2)
     ), '[]') as infrastruktur
-    where pb.id = $1
+    from (${SELECT}) pb where pb.id = $1 and ($2::uuid is null or pb.opd_id = $2)
   `;
 
-  const { rows } = await db().query(query, [id]);
+  const { rows } = await db().query(query, [id, scope]);
   if (!rows[0]) return null;
 
   const record = toRecord(rows[0]);

@@ -79,6 +79,18 @@ export async function getKeamanan(id: string) {
   return rows[0] ? toRecord(rows[0]) : null;
 }
 
+export async function securityUsages(id: string, scope: string | null) {
+  const sources = [["Data", "datasets"], ["Aplikasi", "applications"], ["Infrastruktur", "infrastructures"]] as const;
+  const sql = sources.map(([domain, table]) => `
+    select '${domain}' as domain, t.code, t.name
+    from security_activities s join ${table} t on t.period_id = s.period_id
+    where s.id = $1 and s.status = 'approved' and ($2::uuid is null or t.opd_id = $2)
+      and t.security @> jsonb_build_object(s.kind::text, jsonb_build_array(s.code))
+  `).join(" union ");
+  const { rows } = await db().query<{ domain: string; code: string; name: string }>(`${sql} order by domain, code`, [id, scope]);
+  return rows;
+}
+
 export async function getReviews(id: string): Promise<ProbisReview[]> {
   const { rows } = await db().query(
     "select id, coalesce(actor_name, 'Sistem') as actor_name, from_status::text, to_status::text, note, created_at from validation_history where security_activity_id = $1 order by created_at desc",

@@ -3,6 +3,7 @@ import { UnsavedGuard } from "@/components/cms/unsaved-guard";
 import { ApplyAllButton, SUGGEST_LOADING, SuggestLabel } from "@/components/cms/ai-mode";
 import Link from "next/link";
 import { savedListHref } from "@/lib/cms/list-navigation";
+import { IncomingLinks } from "@/components/cms/incoming-links";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { AiMagicIcon, CheckmarkCircle02Icon, SentIcon } from "@hugeicons/core-free-icons";
@@ -251,6 +252,10 @@ export function KeamananForm({
               </FieldGroup>
             </CardContent>
           </Card>
+        )}
+
+        {record?.status === "approved" && record.period === values.period && record.jenis === values.jenis && (
+          <IncomingLinks key={record.id} domain="keamanan" id={record.id} />
         )}
 
         <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-2 rounded-2xl bg-card/90 p-3 shadow-raised backdrop-blur-md" data-reveal>

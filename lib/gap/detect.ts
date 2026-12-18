@@ -1,3 +1,4 @@
+import { applicationMatch } from "@/lib/infrastruktur/application-match";
 import type { PoolClient } from "pg";
 import { ruleKeys, type GapPriority, type GapRule } from "./rules";
 
@@ -42,7 +43,7 @@ const queries: Record<GapRule, string> = {
     from applications a
     where a.period_id = $1 and a.status = 'approved'
       and not exists (select 1 from infrastructure_applications ia join infrastructures i on i.id = ia.infrastructure_id and i.status = 'approved' where ia.application_id = a.id)
-      and not exists (select 1 from infrastructures i where i.period_id = a.period_id and i.status = 'approved' and lower(i.name) in (lower(a.cloud), lower(a.server)))`,
+      and not exists (select 1 from infrastructures i where i.period_id = a.period_id and i.status = 'approved' and i.kind in ('cloud', 'server', 'fasilitas') and ${applicationMatch})`,
   aplikasi_tanpa_keamanan: `
     select a.code, a.name, a.opd_id, ${sasaranVia("application_process_businesses", "application_id", "a.id")},
            case when not ${hasArray("standar")} and not ${hasArray("audit")} then 'Belum mencantumkan standar maupun audit keamanan'

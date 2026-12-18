@@ -167,7 +167,7 @@ export function RelationshipSection({
                   onOpenChange={(open) => !open && setOpenManagerKey(null)}
                   relationshipKey={rel.key}
                   relationshipTitle={rel.title}
-                  currentItemIds={rel.items.map((i) => i.id)}
+                  currentItemIds={rel.items.filter((i) => i.status === "approved").map((i) => i.id)}
                   domain={rel.domain}
                   periodId={rel.periodId}
                   onSave={handleSaveRelationships}

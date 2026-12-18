@@ -1,3 +1,4 @@
+import { applicationMatch } from "@/lib/infrastruktur/application-match";
 import type { Pool, PoolClient } from "pg";
 import { getDb } from "@/lib/db";
 import { cached, TAGS } from "@/lib/cache";
@@ -67,8 +68,6 @@ export async function readArchitectureFromPool(db: Pick<Pool, "connect">, securi
     const nodes: DomainNode[] = records.rows.slice(0, NODE_LIMIT).map((n) => ({ id: `${n.domain}:${n.id}`, domain: n.domain, code: n.code, name: publicName(n), opd: n.opd, opdName: opdName.get(`${n.opd}|${n.period}`) ?? opdName.get(n.opd) ?? n.opd, period: n.period, category: n.category }));
     const summary = overflow ? await readSummary(client, base, period) : summarize(records.rows, opdName);
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    /** Nama asli untuk pencocokan rujukan teks (nama tampilan bisa disamarkan). */
-    const rawName = new Map(records.rows.map((n) => [`${n.domain}:${n.id}`, n.name]));
     const edges: DomainEdge[] = [];
     let edgeOverflow = false;
     const add = (source: string, target: string, label: string, storage: DomainEdge["storage"], origin: string) => {
@@ -85,26 +84,29 @@ export async function readArchitectureFromPool(db: Pick<Pool, "connect">, securi
        where s.status='approved' and t.status='approved' and s.period_id in ${PERIOD_IDS} and t.period_id in ${PERIOD_IDS}`;
     }).join(" union all ");
     const links = await client.query<{ k: number; s: string; t: string }>(`${linkSql} limit $2`, [period, EDGE_LIMIT + 1]);
+    const manualInfra = new Set<string>();
     for (const e of links.rows.slice(0, EDGE_LIMIT)) {
       const [table, , domain, , targetDomain] = junctions[e.k]!;
+      if (table === "infrastructure_applications") manualInfra.add(`${e.s}:${e.t}`);
       add(`${domain}:${e.s}`, `${targetDomain}:${e.t}`, "Relasi tersimpan", "junction", table);
     }
     let partial = overflow || links.rows.length > EDGE_LIMIT;
     const textIndex = new Map<string, DomainNode[]>();
     for (const n of nodes) {
-      const key = JSON.stringify([n.domain, n.period, n.domain === "infrastruktur" ? (rawName.get(n.id) ?? n.name).toLowerCase() : n.code]);
+      const key = JSON.stringify([n.domain, n.period, n.code]);
       const list = textIndex.get(key) ?? []; list.push(n); textIndex.set(key, list);
     }
     const targets = (domain: DomainKey, period: string, value: string) => textIndex.get(JSON.stringify([domain, period, value])) ?? [];
-    const apps = await client.query<{ id: string; cloud: string | null; server: string | null; splp: string | null; jip: string | null; input_data: string | null; output_data: string | null }>(
-      `select id::text, cloud, server, splp, jip, input_data, output_data from applications where status='approved' and period_id in ${PERIOD_IDS}`, [period]);
+    const apps = await client.query<{ id: string; infra: { id: string; field: string }[]; input_data: string | null; output_data: string | null }>(
+      `select a.id::text, a.input_data, a.output_data, coalesce((
+         select json_agg(json_build_object('id', i.id, 'field', case when i.kind = 'fasilitas' then 'server' else i.kind end))
+         from infrastructures i where i.status = 'approved' and ${applicationMatch}
+       ), '[]') as infra from applications a where a.status='approved' and a.period_id in ${PERIOD_IDS}`, [period]);
     for (const app of apps.rows) {
       const source = byId.get(`aplikasi:${app.id}`);
       if (!source) continue;
-      for (const field of ["cloud", "server", "splp", "jip"] as const) {
-        const value = app[field]?.trim().toLowerCase();
-        if (!value) continue;
-        for (const target of targets("infrastruktur", source.period, value)) add(source.id, target.id, `Referensi ${field}`, "text", `applications.${field}`);
+      for (const { id, field } of app.infra) {
+        if (!manualInfra.has(`${id}:${app.id}`)) add(source.id, `infrastruktur:${id}`, `Referensi ${field}`, "text", `applications.${field}`);
       }
       for (const field of ["input_data", "output_data"] as const) {
         const codes = (app[field] ?? "").split("\n").map((v) => v.trim());
@@ -196,8 +198,7 @@ const summaryPage = cached(async (domain: DomainKey, offset: number) => {
 /** Rujukan teks aplikasi (kolom infrastruktur & kode data) yang juga dihitung sebagai relasi di peta Integrasi. */
 const textPairs: Partial<Record<(typeof junctions)[number][0], string>> = {
   infrastructure_applications: `select i.id as infrastructure_id, a.id as application_id from applications a
-    join infrastructures i on i.period_id = a.period_id
-     and lower(i.name) in (lower(trim(a.cloud)), lower(trim(a.server)), lower(trim(a.splp)), lower(trim(a.jip)))`,
+    join infrastructures i on ${applicationMatch}`,
   application_datasets: `select a.id as application_id, d.id as dataset_id from applications a
     cross join lateral regexp_split_to_table(coalesce(a.input_data, '') || E'\n' || coalesce(a.output_data, ''), E'\n') c(code)
     join datasets d on d.period_id = a.period_id and d.code = trim(c.code)`,

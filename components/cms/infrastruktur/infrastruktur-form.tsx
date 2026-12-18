@@ -68,7 +68,7 @@ const fromRecord = (r: InfrastrukturRecord | null, jenis: InfraJenis | null, loc
   raiL5: r?.raiL5 ?? "",
   atribut: { ...(r?.atribut ?? {}) },
   relasi: r?.relasi.map((x) => x.id) ?? [],
-  aplikasi: r?.aplikasi.map((x) => x.id) ?? [],
+  aplikasi: r?.aplikasiManual ?? r?.aplikasi.map((x) => x.id) ?? [],
   data: r?.data.map((x) => x.id) ?? [],
   probis: r?.probis.map((x) => x.id) ?? [],
   security: (r?.security ?? {}) as Values["security"],
@@ -120,9 +120,10 @@ export function InfrastrukturForm({
   const [loadingDeps, startDeps] = useTransition();
   useEffect(() => {
     if (!values.period) return;
+    let current = true;
     startDeps(async () => {
       const result = await listInfraOptions(values.opd, values.period);
-      if (!result.ok) return;
+      if (!current || !result.ok) return;
       const map = (list: { code: string; name: string; opd: string }[]) => list.map((x) => ({ code: x.code, name: x.name, hint: (x.opd === values.opd ? undefined : opd.name(x.opd, values.period)) }));
       setOptions({
         infra: result.data.infra.filter((x) => x.code !== record?.code).map((x) => ({ code: x.code, name: x.name, jenis: x.jenis, hint: [jenisConfig[x.jenis].short, (x.opd === values.opd ? undefined : opd.name(x.opd, values.period))].filter(Boolean).join(" · ") })),
@@ -132,6 +133,7 @@ export function InfrastrukturForm({
         loaded: true,
       });
     });
+    return () => { current = false; };
   }, [values.opd, values.period, record?.code, opd]);
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => {
@@ -196,12 +198,17 @@ export function InfrastrukturForm({
     else set(key, value);
     requestAnimationFrame(() => flash(field(key)));
   };
+  const sameComponent = record?.period === values.period && record.jenis === values.jenis;
+  const automaticApps = new Set(sameComponent ? record.aplikasiOtomatis : []);
+  const incoming = sameComponent ? record.terhubung.filter((x) => !values.relasi.includes(x.id)) : [];
+  const incomingCodes = new Set(incoming.map((x) => x.id));
+  const suggestedLinks = suggestion?.relasi.filter((x) => !incomingCodes.has(x.code)) ?? [];
   const applyAll = () => {
     if (!suggestion) return;
     if (suggestion.jenis !== values.jenis) pickJenis(suggestion.jenis);
     apply("deskripsi", suggestion.deskripsi);
     if (suggestion.rai[0]) apply("rai", suggestion.rai[0].code);
-    setValues((v) => ({ ...v, atribut: { ...v.atribut, ...suggestion.atribut }, relasi: [...new Set([...v.relasi, ...suggestion.relasi.map((r) => r.code)])] }));
+    setValues((v) => ({ ...v, atribut: { ...v.atribut, ...suggestion.atribut }, relasi: [...new Set([...v.relasi, ...suggestedLinks.map((r) => r.code)])] }));
     toast.success("Semua saran diterapkan", { description: "Periksa kembali sebelum menyimpan." });
   };
 
@@ -221,7 +228,7 @@ export function InfrastrukturForm({
   });
 
   const allowedInfra = values.jenis ? new Set<string>(infraTargets(values.jenis)) : new Set<string>();
-  const infraOptions = options.infra.filter((o) => allowedInfra.has(o.jenis));
+  const infraOptions = options.infra.filter((o) => allowedInfra.has(o.jenis) && !incomingCodes.has(o.code));
   const visibleAttrs = cfg?.attrs.filter((a) => !a.when || values.atribut[a.when.key] === a.when.value) ?? [];
   const nameOf = (code: string) => options.infra.find((o) => o.code === code)?.name ?? code;
 
@@ -313,6 +320,7 @@ export function InfrastrukturForm({
                       <Select value={values.period} onValueChange={(v) => {
                         classification.changePeriod(v);
                         setResponse(null);
+                        setOptions({ infra: [], aplikasi: [], data: [], probis: [], loaded: false });
                         setValues((c) => ({ ...c, relasi: [], aplikasi: [], data: [], probis: [] }));
                       }}>
                         <SelectTrigger id="period" className="w-full">
@@ -394,6 +402,15 @@ export function InfrastrukturForm({
               </CardHeader>
               <CardContent>
                 <FieldGroup>
+                  {incoming.length > 0 && (
+                    <Field>
+                      <FieldLabel>← Ditautkan oleh</FieldLabel>
+                      <FieldDescription>Sudah terhubung dari komponen berikut.</FieldDescription>
+                      <ul className="grid gap-1 text-sm">
+                        {incoming.map((x) => <li key={x.id}>{x.id} · {x.name}</li>)}
+                      </ul>
+                    </Field>
+                  )}
                   {allowedInfra.size > 0 && (
                     <Field data-field="relasi" data-invalid={!!errors.relasi || undefined} className="rounded-lg">
                       <FieldLabel>→ Komponen terkait</FieldLabel>
@@ -403,11 +420,24 @@ export function InfrastrukturForm({
                     </Field>
                   )}
                   {(["aplikasi", "data", "probis"] as const)
-                    .filter((k) => cfg.relasi.includes(k))
+                    .filter((k) => cfg.relasi.includes(k) || (k === "aplikasi" && automaticApps.size > 0))
                     .map((k) => (
                       <Field key={k} data-field={k} data-invalid={!!errors[k] || undefined} className="rounded-lg">
                         <FieldLabel>{k === "aplikasi" ? "← Aplikasi" : k === "data" ? "Data dan informasi" : "→ Proses bisnis tervalidasi"}</FieldLabel>
-                        <LinkPicker noun={k === "probis" ? "proses bisnis" : k} disabledText="Pilih periode dulu" options={options[k]} values={values[k]} loading={loadingDeps} disabled={false} onChange={(v) => set(k, v)} />
+                        {k === "aplikasi" ? <>
+                          {cfg.relasi.includes(k) ? (
+                            <LinkPicker noun="aplikasi" disabledText="Pilih periode dulu" options={options.aplikasi}
+                              values={[...new Set([...automaticApps, ...values.aplikasi])]} automatic={automaticApps} loading={loadingDeps} disabled={false}
+                              onChange={(codes) => set("aplikasi", codes.filter((c) => !automaticApps.has(c) || values.aplikasi.includes(c)))} />
+                          ) : (
+                            <ul className="grid gap-1 text-sm">
+                              {record?.aplikasi.filter((a) => automaticApps.has(a.id)).map((a) => <li key={a.id}>{a.id} · {a.name}</li>)}
+                            </ul>
+                          )}
+                          {automaticApps.size > 0 && <FieldDescription>Tautan otomatis mengikuti pilihan infrastruktur di formulir Aplikasi.</FieldDescription>}
+                        </> : (
+                          <LinkPicker noun={k === "probis" ? "proses bisnis" : k} disabledText="Pilih periode dulu" options={options[k]} values={values[k]} loading={loadingDeps} disabled={false} onChange={(v) => set(k, v)} />
+                        )}
                         <FieldError>{errors[k]}</FieldError>
                       </Field>
                     ))}
@@ -468,8 +498,8 @@ export function InfrastrukturForm({
                 />
               )}
               {suggestion.rai.length > 0 && <PickList label="RAI" items={suggestion.rai} active={(c) => values.rai === c} name={(c) => rai.byCode.get(c)?.name ?? c} onPick={(c) => apply("rai", c)} />}
-              {suggestion.relasi.length > 0 && (
-                <PickList label="Komponen terkait" items={suggestion.relasi} active={(c) => values.relasi.includes(c)} name={nameOf} onPick={(c) => apply("relasi", [...new Set([...values.relasi, c])])} />
+              {suggestedLinks.length > 0 && (
+                <PickList label="Komponen terkait" items={suggestedLinks} active={(c) => values.relasi.includes(c)} name={nameOf} onPick={(c) => apply("relasi", [...new Set([...values.relasi, c])])} />
               )}
             </div>
           ) : (
