@@ -125,13 +125,13 @@ export async function getProbisReviews(id: string) {
 }
 
 /** Diagram BPMN probis (CMS): dibaca siapa pun yang boleh membaca rekamannya. */
-export async function getProbisDiagram(id: string): Promise<ActionResult<repo.ProbisDiagram>> {
+export async function getDiagramPreviews(id: string): Promise<ActionResult<repo.DiagramPreviews>> {
   try {
     arg(idSchema, id);
     const actor = await currentActor();
     const current = await repo.getProbis(id);
     if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
-    return { ok: true, data: await repo.getProbisDiagram(id) };
+    return { ok: true, data: await repo.getDiagramPreviews(id) };
   } catch (error) {
     return fail(error);
   }
@@ -151,15 +151,15 @@ export async function getProbisHistory(id: string): Promise<ActionResult<repo.Pr
 }
 
 /** Simpan diagram BPMN; aturan sama dengan menyunting rekamannya (draf/dikembalikan, OPD sendiri). */
-export async function saveProbisDiagram(id: string, input: { xml: string; svg: string }): Promise<ActionResult<{ updatedAt: string }>> {
+export async function saveProbisDiagram(id: string, input: z.input<typeof diagramInput>): Promise<ActionResult<{ updatedAt: string }>> {
   try {
     arg(idSchema, id);
-    const { xml, svg } = arg(diagramInput, input);
+    const { version, xml, svg } = arg(diagramInput, input);
     const actor = await currentActor();
     const current = await repo.getProbis(id);
     if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
     if (!can.edit(actor, current)) throw new Error("Diagram hanya dapat diubah saat probis masih draf atau dikembalikan.");
-    const updatedAt = await repo.saveProbisDiagram(id, xml, svg, actor);
+    const updatedAt = await repo.saveProbisDiagram(id, version, xml, svg, actor);
     refresh();
     return { ok: true, data: { updatedAt } };
   } catch (error) {

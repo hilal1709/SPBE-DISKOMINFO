@@ -185,6 +185,7 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
                 <Field>
                   <FieldLabel>Status probis</FieldLabel>
                   <Segmented label="Status probis" value={values.probisStatus as "new" | "upgrade" | "as_is"} onChange={(v) => set("probisStatus", v)} options={statusOptions} />
+                  {values.probisStatus === "upgrade" && <FieldDescription>Gambar alur sebelumnya dan alur baru secara terpisah.</FieldDescription>}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>

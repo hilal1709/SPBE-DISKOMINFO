@@ -2,7 +2,7 @@
 import "bpmn-js/dist/assets/diagram-js.css";
 import "bpmn-js/dist/assets/bpmn-js.css";
 import "./bpmn-theme.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import NavigatedViewer from "bpmn-js/lib/NavigatedViewer";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +36,7 @@ function collectNotes(registry: Services["elementRegistry"]): Note[] {
  */
 export function BpmnViewer({ xml, src, draw = false, className }: { xml?: string | null; src?: string; draw?: boolean; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
+  const notesTitle = useId();
   const surface = useRef<HTMLDivElement>(null);
   const services = useRef<Services | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -137,8 +138,8 @@ export function BpmnViewer({ xml, src, draw = false, className }: { xml?: string
         )}
       </div>
       {notes.length > 0 && (
-        <section aria-labelledby="bpmn-notes-title" className="grid gap-2">
-          <h4 id="bpmn-notes-title" className="text-sm font-medium">Keterangan langkah</h4>
+        <section aria-labelledby={notesTitle} className="grid gap-2">
+          <h4 id={notesTitle} className="text-sm font-medium">Keterangan langkah</h4>
           <ol className="grid gap-1.5">
             {notes.map((n, i) => (
               <li key={n.id}>

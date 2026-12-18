@@ -68,7 +68,7 @@ export function ProbisDetail({ record, actor, onClose }: { record: ProbisRecord;
         <DetailField label="Diperbarui" value={date.format(new Date(record.updatedAt))} />
       </div>
 
-      <DiagramPreview id={record.id} hasDiagram={record.hasDiagram} editable={can.edit(actor, record)} />
+      <DiagramPreview key={record.id} id={record.id} status={record.probisStatus} hasDiagram={record.hasDiagram} editable={can.edit(actor, record)} />
       <ProbisHistory id={record.id} />
       <IncomingLinks key={record.id} domain="probis" id={record.id} />
       <RelatedPlans domain="probis" code={record.code} period={record.period} />

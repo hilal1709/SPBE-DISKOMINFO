@@ -14,6 +14,7 @@ import { pack, type Packed } from "@/lib/pack";
 import { lockRecordPeriods } from "@/lib/reference/period-lock";
 import type { Probis, ProbisRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
 import type { ProbisValues } from "./schema";
+import type { DiagramVersion } from "./reference";
 
 /** Akses data modul Proses Bisnis (server saja). */
 
@@ -23,12 +24,15 @@ function db() {
   return pool;
 }
 
+const HAS_PREVIOUS = "(pb.probis_status = 'upgrade' and pb.previous_bpmn_xml is not null)";
+const HAS_DIAGRAM = `(pb.bpmn_xml is not null or ${HAS_PREVIOUS})`;
+
 const SELECT = `
   select pb.id, pb.code, pb.name, pb.description, o.code as opd_code, coalesce(op.name, o.name) as opd_name, o.id as opd_id,
          ap.name as period, pb.period_id, pb.probis_status, pb.status::text as status,
          r1.code as rab1, r2.code as rab2, r3.code as rab3, r4.code as rab4, r5.code as rab5, pb.rab_l4, pb.rab_l5,
          pb.strategic_goal, pb.iku, pb.iku_target, pb.iku_realization, pb.updated_at, pb.is_sample, pb.rab_review,
-         pb.bpmn_xml is not null as has_diagram
+         pb.bpmn_xml is not null as has_diagram, ${HAS_PREVIOUS} as has_previous
   from process_businesses pb
   join opd o on o.id = pb.opd_id
   left join opd_periods op on op.opd_id = o.id and op.period_id = pb.period_id
@@ -39,7 +43,7 @@ const SELECT = `
   left join rab_references r2 on r2.id = r3.parent_id
   left join rab_references r1 on r1.id = r2.parent_id`;
 
-type Row = Record<string, string | null> & { updated_at: Date; is_sample: boolean; rab_review: boolean; has_diagram: boolean };
+type Row = Record<string, string | null> & { updated_at: Date; is_sample: boolean; rab_review: boolean; has_diagram: boolean; has_previous: boolean };
 
 const toRecord = (r: Row): ProbisRecord => ({
   id: r.id!,
@@ -64,7 +68,7 @@ const toRecord = (r: Row): ProbisRecord => ({
   updatedAt: r.updated_at.toISOString(),
   isSample: r.is_sample,
   rabReview: r.rab_review,
-  hasDiagram: r.has_diagram,
+  hasDiagram: r.has_diagram || r.has_previous,
 });
 
 /** Daftar probis sesuai cakupan: operator hanya OPD-nya; `statuses` opsional. */
@@ -120,7 +124,7 @@ const PROBIS_SORT: Record<string, string> = {
   rabL4: "pb.rab_l4",
   rabL5: "pb.rab_l5",
   period: "ap.name",
-  diagram: "(pb.bpmn_xml is not null)",
+  diagram: HAS_DIAGRAM,
 };
 
 /**
@@ -133,7 +137,7 @@ async function loadProbisPage(query: ProbisPageQuery) {
   if (query.opdId) where.push(`pb.opd_id = $${params.push(query.opdId)}`);
   if (query.pd.length) where.push(`o.code = any($${params.push(query.pd)})`);
   if (query.rab1.length) where.push(`r1.code = any($${params.push(query.rab1)})`);
-  if (query.diagram) where.push(`pb.bpmn_xml is ${query.diagram === "ada" ? "not null" : "null"}`);
+  if (query.diagram) where.push(query.diagram === "ada" ? HAS_DIAGRAM : `not ${HAS_DIAGRAM}`);
   if (query.period !== "__all") where.push(`ap.name = $${params.push(query.period)}`);
   const q = query.q.trim();
   if (q) where.push(`(pb.code ilike $${params.push(`%${q}%`)} or pb.name ilike ${params.length} or coalesce(op.name, o.name) ilike ${params.length})`);
@@ -208,6 +212,7 @@ async function loadApproved(): Promise<{ rows: Probis[]; sample: boolean }> {
     rab4: r.rab4,
     rab5: r.rab5,
     diagram: r.has_diagram ? r.id : null,
+    previousDiagram: r.has_previous ? r.id : null,
   }));
   return { rows: mapped, sample: rows.some((r) => r.is_sample) };
 }
@@ -364,7 +369,7 @@ export type ProbisHistoryItem = { id: string; period: string; name: string; opdN
 /** Probis berkode sama di semua periode, urut waktu (nama bisa berubah antarperiode). */
 export async function probisHistory(code: string, opdId: string | null): Promise<ProbisHistoryItem[]> {
   const { rows } = await db().query(
-    `select pb.id, ap.name as period, pb.name, coalesce(op.name, o.name) as opd_name, pb.status::text as status, pb.bpmn_xml is not null as has_diagram
+    `select pb.id, ap.name as period, pb.name, coalesce(op.name, o.name) as opd_name, pb.status::text as status, ${HAS_DIAGRAM} as has_diagram
      from process_businesses pb
      join opd o on o.id = pb.opd_id
      join architecture_periods ap on ap.id = pb.period_id
@@ -375,23 +380,43 @@ export async function probisHistory(code: string, opdId: string | null): Promise
   return rows.map((r) => ({ id: r.id, period: r.period, name: r.name, opdName: r.opd_name, status: r.status, hasDiagram: r.has_diagram }));
 }
 
-export type ProbisDiagram = { xml: string | null; svg: string | null; updatedAt: string | null };
+export type DiagramPreviews = Record<DiagramVersion, string | null>;
 
-export async function getProbisDiagram(id: string): Promise<ProbisDiagram> {
-  const { rows } = await db().query("select bpmn_xml, bpmn_svg, bpmn_updated_at from process_businesses where id = $1", [id]);
-  const r = rows[0];
-  return { xml: r?.bpmn_xml ?? null, svg: r?.bpmn_svg ?? null, updatedAt: r?.bpmn_updated_at?.toISOString() ?? null };
+export async function getDiagramPreviews(id: string): Promise<DiagramPreviews> {
+  const { rows } = await db().query<DiagramPreviews>(
+    `select bpmn_svg as current, case when probis_status = 'upgrade' then previous_bpmn_svg end as previous
+     from process_businesses where id = $1`, [id],
+  );
+  return rows[0] ?? { current: null, previous: null };
+}
+
+export async function getProbisDiagram(id: string, version: DiagramVersion, approvedOnly = false): Promise<string | null> {
+  const { rows } = await db().query(
+    `select case when $2 = 'previous' then previous_bpmn_xml else bpmn_xml end as xml
+     from process_businesses where id = $1 and ($2 = 'current' or probis_status = 'upgrade')
+       and (not $3::boolean or status = 'approved')`,
+    [id, version, approvedOnly],
+  );
+  return rows[0]?.xml ?? null;
 }
 
 /** Simpan diagram; status dicek ulang di baris terkunci karena diagram ikut alur ajuan rekamannya. */
-export function saveProbisDiagram(id: string, xml: string, svg: string, actor: Actor) {
+export function saveProbisDiagram(id: string, version: DiagramVersion, xml: string, svg: string, actor: Actor) {
   return tx(async (client) => {
-    const { rows } = await client.query("select status::text from process_businesses where id = $1 for update", [id]);
-    const status = rows[0]?.status as SubmissionStatus | undefined;
-    if (!status) throw new Error("Probis tidak ditemukan.");
-    assertStillEditable(actor, status);
+    const { rows: [record] } = await client.query(
+      `select pb.status::text, pb.probis_status, pb.opd_id, ap.name as period from process_businesses pb
+       join architecture_periods ap on ap.id = pb.period_id where pb.id = $1 for update of pb`, [id],
+    );
+    if (!record || !can.edit(actor, { status: record.status, opdId: record.opd_id, period: record.period })) {
+      throw new Error("Probis tidak dapat disunting. Muat ulang halaman.");
+    }
+    if (version === "previous" && record.probis_status !== "upgrade") {
+      throw new Error("Diagram sebelumnya hanya tersedia untuk probis Upgrade.");
+    }
     const { rows: saved } = await client.query(
-      "update process_businesses set bpmn_xml = $2, bpmn_svg = $3, bpmn_updated_at = now(), updated_at = now() where id = $1 returning bpmn_updated_at",
+      version === "previous"
+        ? "update process_businesses set previous_bpmn_xml = $2, previous_bpmn_svg = $3, previous_bpmn_updated_at = now(), updated_at = now() where id = $1 returning previous_bpmn_updated_at as bpmn_updated_at"
+        : "update process_businesses set bpmn_xml = $2, bpmn_svg = $3, bpmn_updated_at = now(), updated_at = now() where id = $1 returning bpmn_updated_at",
       [id, xml, svg],
     );
     return (saved[0].bpmn_updated_at as Date).toISOString();
@@ -400,10 +425,7 @@ export function saveProbisDiagram(id: string, xml: string, svg: string, actor: A
 
 /** Diagram probis tervalidasi untuk portal publik (rekaman lain tidak terlihat). */
 export const approvedDiagram = cached(
-  async (id: string) => {
-    const { rows } = await db().query("select bpmn_xml from process_businesses where id = $1 and status = 'approved' and bpmn_xml is not null", [id]);
-    return (rows[0]?.bpmn_xml as string | undefined) ?? null;
-  },
+  (id: string, version: DiagramVersion) => getProbisDiagram(id, version, true),
   "probis/repo:approvedDiagram",
   [TAGS.content],
 );

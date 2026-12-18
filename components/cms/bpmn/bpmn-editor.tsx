@@ -8,6 +8,7 @@ import Modeler from "bpmn-js/lib/Modeler";
 import { CreateAppendAnythingModule } from "bpmn-js-create-append-anything";
 import { toast } from "sonner";
 import { saveProbisDiagram } from "@/app/cms/actions";
+import type { DiagramVersion } from "@/lib/probis/reference";
 import { EmptyState } from "@/components/blocks/empty-state";
 import { Illustration } from "@/components/illustrations/illustration";
 import { MOTION_OK, gsap, useGSAP } from "@/components/motion/gsap";
@@ -44,10 +45,10 @@ const describe = (el: Shape | undefined): SelectedElement | null => {
   return { id: bo.id, type: target.type, name: bo.name ?? "", documentation: bo.documentation?.[0]?.text ?? "" };
 };
 
-type Props = { id: string; code: string; name: string; initialXml: string | null; onDirty: (dirty: boolean) => void };
+type Props = { id: string; version: DiagramVersion; code: string; name: string; initialXml: string | null; onDirty: (dirty: boolean) => void };
 
 /** Editor BPMN (bpmn-js Modeler) dengan dock alat, panel properti, ringkasan elemen, impor/ekspor, dan simpan. */
-export default function BpmnEditor({ id, code, name, initialXml, onDirty }: Props) {
+export default function BpmnEditor({ id, version, code, name, initialXml, onDirty }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const celebrate = useRef<HTMLDivElement>(null);
@@ -58,7 +59,7 @@ export default function BpmnEditor({ id, code, name, initialXml, onDirty }: Prop
   const [tool, setTool] = useState<EditorTool>("select");
   const [zoom, setZoom] = useState(1);
   const [history, setHistory] = useState({ undo: false, redo: false });
-  const [dirty, setDirtyState] = useState(!initialXml);
+  const [dirty, setDirtyState] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(Boolean(initialXml));
   const [selected, setSelected] = useState<SelectedElement | null>(null);
@@ -121,7 +122,7 @@ export default function BpmnEditor({ id, code, name, initialXml, onDirty }: Prop
 
     let active = true;
     load(initialXml ?? starterXml(name))
-      .then(() => active && setDirty(!initialXml))
+      .then(() => active && setDirty(false))
       .catch(() => active && setFailed(true))
       .finally(() => active && setReady(true));
     return () => {
@@ -172,7 +173,7 @@ export default function BpmnEditor({ id, code, name, initialXml, onDirty }: Prop
     setSaving(true);
     try {
       const [{ xml }, { svg }] = await Promise.all([modeler.current.saveXML({ format: true }), modeler.current.saveSVG()]);
-      const request = saveProbisDiagram(id, { xml: xml!, svg });
+      const request = saveProbisDiagram(id, { version, xml: xml!, svg });
       toast.promise(request.then((r) => (r.ok ? r : Promise.reject(new Error(r.error)))), {
         loading: "Menyimpan diagram…",
         success: "Diagram tersimpan",
@@ -272,7 +273,7 @@ export default function BpmnEditor({ id, code, name, initialXml, onDirty }: Prop
               onExport={exportAs}
               onSave={save}
               saving={saving}
-              dirty={dirty}
+              dirty={dirty || !saved}
               onPanel={() => setPanelOpen(true)}
             />
           </div>

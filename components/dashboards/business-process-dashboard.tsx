@@ -27,7 +27,7 @@ import { colorByCount } from "@/lib/palette";
 import { activeFilterCount, countBy, emptyFilter, filterFromParams, filterProbis, filterToParams, rabOptions, rabTree, type ProbisFilter } from "@/lib/probis/query";
 import { useRabSet } from "@/components/probis/rab-context";
 import type { RabIndex } from "@/lib/probis/rab-index";
-import { statusLabel, statusOptions, type PeriodOptions } from "@/lib/probis/reference";
+import { diagramVersions, statusLabel, statusOptions, type PeriodOptions } from "@/lib/probis/reference";
 import type { Probis } from "@/lib/types";
 import { useOpd } from "@/components/opd/opd-context";
 import { formatNumber } from "@/lib/format";
@@ -37,6 +37,7 @@ const BpmnViewer = dynamic(() => import("@/components/cms/bpmn/bpmn-viewer").the
 
 const toOptions = (nodes: { code: string; name: string }[]) => nodes.map((n) => ({ value: n.code, label: `${n.code} ${n.name}` }));
 const toggle = (list: string[], value: string) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value]);
+const hasDiagram = (p: Probis) => Boolean(p.diagram || p.previousDiagram);
 
 /** RAB bertingkat: buang pilihan turunan yang tidak lagi berada di bawah induk terpilih. */
 type RabKey = "rab1" | "rab2" | "rab3" | "rab4" | "rab5";
@@ -209,7 +210,7 @@ export function BusinessProcessDashboard({
               { header: "Nama proses bisnis", sortValue: (p) => p.name, cell: (p) => <span className="font-semibold">{p.name}</span> },
               { header: "Status", hideable: true, sortValue: (p) => statusLabel[p.status], cell: (p) => <StatusBadge status={statusLabel[p.status]} /> },
               { header: "Perangkat Daerah", hideable: true, sortValue: (p) => pdName(p.pd), cell: (p) => pdName(p.pd) },
-              { header: "Diagram", hideable: true, sortValue: (p) => Number(!!p.diagram), cell: (p) => <Badge variant={p.diagram ? "success" : "muted"}>{p.diagram ? "Ada" : "Belum"}</Badge> },
+              { header: "Diagram", hideable: true, sortValue: (p) => Number(hasDiagram(p)), cell: (p) => <Badge variant={hasDiagram(p) ? "success" : "muted"}>{hasDiagram(p) ? "Ada" : "Belum"}</Badge> },
               { header: "Sasaran strategis", hideable: true, defaultHidden: true, sortValue: (p) => p.sasaran, cell: (p) => <span className="line-clamp-2 text-muted-foreground">{p.sasaran}</span> },
               { header: "RAB 1", hideable: true, defaultHidden: true, sortValue: (p) => p.rab1, cell: (p) => <span className="text-muted-foreground">{rabLabel(p.rab1)}</span> },
               { header: "RAB 2", hideable: true, defaultHidden: true, sortValue: (p) => p.rab2, cell: (p) => <span className="text-muted-foreground">{rabLabel(p.rab2)}</span> },
@@ -261,13 +262,16 @@ export function BusinessProcessDashboard({
               </ul>
             </DetailSection>
           )}
-          {selected.diagram && (
-            <DetailSection title="Diagram proses">
-              <div data-aos="fade-blur">
-                <BpmnViewer src={`/api/proses-bisnis/${selected.diagram}/diagram`} draw className="h-80 sm:h-96" />
-              </div>
-            </DetailSection>
-          )}
+          {diagramVersions(selected.status).map(({ value, label }) => {
+            const id = value === "previous" ? selected.previousDiagram : selected.diagram;
+            return id && (
+              <DetailSection key={`${id}-${value}`} title={label}>
+                <div data-aos="fade-blur">
+                  <BpmnViewer src={`/api/proses-bisnis/${id}/diagram?version=${value}`} draw className="h-80 sm:h-96" />
+                </div>
+              </DetailSection>
+            );
+          })}
         </DetailDialog>
       )}
     </Reveal>

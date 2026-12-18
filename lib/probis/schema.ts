@@ -63,6 +63,7 @@ function cleanSvg(svg: string) {
 
 /** Diagram BPMN dari editor: XML BPMN 2.0 tanpa DTD/entitas (XXE), dan snapshot SVG tersanitasi. */
 export const diagramInput = z.object({
+  version: z.enum(["current", "previous"]).default("current"),
   xml: z
     .string("Diagram tidak valid.")
     .max(DIAGRAM_MAX, "Diagram terlalu besar (maks. 2 MB).")

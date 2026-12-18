@@ -5,6 +5,14 @@
 
 export type ProbisStatus = "new" | "upgrade" | "as_is";
 
+export type DiagramVersion = "previous" | "current";
+
+export function diagramVersions(status: ProbisStatus): { value: DiagramVersion; label: string }[] {
+  return status === "upgrade"
+    ? [{ value: "previous", label: "Diagram sebelumnya" }, { value: "current", label: "Diagram baru" }]
+    : [{ value: "current", label: "Diagram proses" }];
+}
+
 export const statusOptions: { value: ProbisStatus; label: string }[] = [
   { value: "as_is", label: "AS-IS" },
   { value: "upgrade", label: "Upgrade" },
