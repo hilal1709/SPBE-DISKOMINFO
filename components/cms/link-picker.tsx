@@ -12,6 +12,7 @@ export type LinkOption = { code: string; name: string; /** Teks kecil di kanan, 
 export function LinkPicker({
   options,
   values,
+  saved,
   automatic,
   loading,
   disabled,
@@ -21,6 +22,8 @@ export function LinkPicker({
 }: {
   options: LinkOption[];
   values: string[];
+  /** Nama tautan lama untuk chip saja, tanpa menambahkannya ke daftar pilihan. */
+  saved?: { id: string; name: string }[];
   /** Pilihan yang mengikuti kolom sumber dan hanya bisa dilepas dari sana. */
   automatic?: ReadonlySet<string>;
   loading: boolean;
@@ -32,7 +35,7 @@ export function LinkPicker({
   disabledText: string;
 }) {
   const [open, setOpen] = useState(false);
-  const name = (code: string) => options.find((o) => o.code === code)?.name;
+  const name = (code: string) => options.find((o) => o.code === code)?.name ?? saved?.find((o) => o.id === code)?.name;
   const toggle = (code: string) => onChange(values.includes(code) ? values.filter((v) => v !== code) : [...values, code]);
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">

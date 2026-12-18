@@ -107,7 +107,7 @@ export async function getDataReviews(id: string) {
   return repo.getReviews(id);
 }
 
-/** Pilihan dependensi: probis OPD wali data dan layanan pada periode yang sama. */
+/** Proses bisnis dan layanan milik wali data pada periode yang dipilih. */
 export async function listDependencyOptions(opd: string, period: string): Promise<ActionResult<Awaited<ReturnType<typeof repo.dependencyOptions>>>> {
   try {
     arg(opdCode, opd);
@@ -117,7 +117,7 @@ export async function listDependencyOptions(opd: string, period: string): Promis
     const locked = can.lockedOpd(actor);
     if (locked && (await opdIdOf(opd)) !== locked) throw new Error("Anda hanya dapat melihat data OPD Anda.");
     if (!opd || !period) return { ok: true, data: { probis: [], layanan: [] } };
-    return { ok: true, data: await repo.dependencyOptions(opd, period, can.readAll(actor)) };
+    return { ok: true, data: await repo.dependencyOptions(opd, period) };
   } catch (error) {
     return fail(error);
   }

@@ -90,29 +90,22 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
   const suggestion = response?.period === values.period ? response.data : null;
   const panel = useRef<HTMLDivElement>(null);
 
-  // Pilihan dependensi mengikuti OPD wali + periode; nama entri tertaut disimpan agar chip tetap terbaca.
-  const [options, setOptions] = useState<{ probis: LinkOption[]; layanan: ServiceOption[]; loaded: boolean }>(() => ({
-    probis: record?.probis.map((p) => ({ code: p.id, name: p.name })) ?? [],
-    layanan: record?.layanan.map((l) => ({ code: l.id, name: l.name })) ?? [],
-    loaded: false,
-  }));
+  const [dependencies, setDependencies] = useState<{ opd: string; period: string; probis: LinkOption[]; layanan: ServiceOption[] } | null>(null);
+  const options = dependencies?.opd === values.opd && dependencies.period === values.period ? dependencies : null;
   const [loadingDeps, startDeps] = useTransition();
   useEffect(() => {
     if (!values.opd || !values.period) return;
     let current = true;
     startDeps(async () => {
       const result = await listDependencyOptions(values.opd, values.period);
-      if (current && result.ok)
-        setOptions({
-          probis: result.data.probis,
-          layanan: result.data.layanan.map((l) => ({ ...l, hint: l.opd === values.opd ? undefined : opd.name(l.opd, values.period) })),
-          loaded: true,
-        });
+      if (!current) return;
+      if (result.ok) setDependencies({ opd: values.opd, period: values.period, ...result.data });
+      else toast.error(result.error);
     });
     return () => { current = false; };
-  }, [values.opd, values.period, opd]);
+  }, [values.opd, values.period]);
   /** Probis adalah master (notulen): tanpa probis di periode ini, data belum bisa diajukan. */
-  const noProbis = options.loaded && !loadingDeps && options.probis.length === 0;
+  const noProbis = options?.probis.length === 0;
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
@@ -120,8 +113,9 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
   };
   const field = (key: string) => form.current?.querySelector(`[data-field="${key}"]`) ?? null;
   const resetDeps = () => {
-    setOptions({ probis: [], layanan: [], loaded: false });
+    setDependencies(null);
     setValues((v) => ({ ...v, probis: [], layanan: [] }));
+    setErrors((e) => ({ ...e, probis: "", layanan: "" }));
   };
 
   useGSAP(
@@ -207,7 +201,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field data-field="opd" data-invalid={!!errors.opd || undefined}>
                   <FieldLabel htmlFor="opd">Penanggung jawab / wali data</FieldLabel>
-                  <Select value={values.opd || undefined} onValueChange={(v) => (set("opd", v), resetDeps())} disabled={!!lockedOpd}>
+                  <Select value={values.opd} onValueChange={(v) => (set("opd", v), resetDeps())} disabled={!!lockedOpd}>
                     <SelectTrigger id="opd" className="w-full" aria-invalid={!!errors.opd || undefined}>
                       <SelectValue placeholder="Pilih Perangkat Daerah" />
                     </SelectTrigger>
@@ -351,7 +345,7 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
         <Card data-reveal>
           <CardHeader>
             <CardTitle as="h2" className="section-title">Dependensi</CardTitle>
-            <CardDescription>Proses bisnis {(values.opd ? opd.name(values.opd, values.period) : "Perangkat Daerah")} dan layanan pada periode {values.period}.</CardDescription>
+            <CardDescription>{values.opd ? `Proses bisnis dan layanan milik ${opd.name(values.opd, values.period)} pada periode ${values.period}.` : "Pilih wali data untuk melihat proses bisnis dan layanan."}</CardDescription>
           </CardHeader>
           <CardContent>
             <FieldGroup>
@@ -371,15 +365,15 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
               )}
               <Field data-field="probis" data-invalid={!!errors.probis || undefined} className="rounded-lg">
                 <FieldLabel>← Proses bisnis penghasil</FieldLabel>
-                <LinkPicker noun="proses bisnis" disabledText="Pilih wali data dulu" options={options.probis} values={values.probis} loading={loadingDeps} disabled={!values.opd || noProbis} onChange={(v) => set("probis", v)} />
-                <DependencySuggestions label="Saran dari layanan yang dipilih" options={processSuggestions(options, values)} onPick={(code) => set("probis", [...new Set([...values.probis, code])])} />
+                <LinkPicker noun="proses bisnis" disabledText={noProbis ? "Belum ada proses bisnis untuk pilihan ini" : "Pilih wali data dulu"} options={options?.probis ?? []} saved={record?.probis} values={values.probis} loading={loadingDeps} disabled={!values.opd || noProbis} onChange={(v) => set("probis", v)} />
+                {options && <DependencySuggestions label="Saran dari layanan yang dipilih" options={processSuggestions(options, values)} onPick={(code) => set("probis", [...new Set([...values.probis, code])])} />}
                 <FieldError>{errors.probis}</FieldError>
               </Field>
               <Field data-field="layanan" className="rounded-lg">
                 <FieldLabel>
                   → Layanan pengguna <span className="font-normal text-muted-foreground">(opsional)</span>
                 </FieldLabel>
-                <LinkPicker noun="layanan" disabledText="Pilih wali data dulu" options={options.layanan} values={values.layanan} loading={loadingDeps} disabled={!values.opd} onChange={(v) => set("layanan", v)} />
+                <LinkPicker noun="layanan" disabledText="Pilih wali data dulu" options={options?.layanan ?? []} saved={record?.layanan} values={values.layanan} loading={loadingDeps} disabled={!values.opd} onChange={(v) => set("layanan", v)} />
               </Field>
             </FieldGroup>
           </CardContent>
