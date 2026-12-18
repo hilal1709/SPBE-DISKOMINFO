@@ -78,13 +78,16 @@ const fromRecord = (r: RencanaRecord | null, active: string, gap?: GapRecord): V
 };
 
 /** Form kegiatan Peta Rencana: muatan → sasaran & inisiatif → kegiatan & target, lalu evaluasi & realisasi terpisah. */
-export function RencanaForm({ record, periods: { periods, active }, gap, history = [] }: { record: RencanaRecord | null; periods: PeriodOptions; gap?: GapRecord; history?: RencanaHistoryRow[] }) {
+export function RencanaForm({ canManageMuatan, lockedOpd, record, periods: { periods, active }, gap, history = [] }: { canManageMuatan: boolean; lockedOpd: string | null; record: RencanaRecord | null; periods: PeriodOptions; gap?: GapRecord; history?: RencanaHistoryRow[] }) {
   const opd = useOpd();
   const muatanBook = useMuatan();
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLDivElement>(null);
-  const [values, setValues] = useState<Values>(() => fromRecord(record, active, gap));
+  const [values, setValues] = useState<Values>(() => {
+    const initial = fromRecord(record, active, gap);
+    return { ...initial, opd: lockedOpd ?? initial.opd };
+  });
   const [showRoadmapIllustration, setShowRoadmapIllustration] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, startSaving] = useTransition();
@@ -172,9 +175,9 @@ export function RencanaForm({ record, periods: { periods, active }, gap, history
               })}
             </div>
             {errors.muatan && <p className="mt-2 text-sm text-destructive">{errors.muatan}</p>}
-            <Link href="/cms/peta-rencana/muatan" className="mt-3 inline-block text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+            {canManageMuatan && <Link href="/cms/peta-rencana/muatan" className="mt-3 inline-block text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
               Tambah atau hapus muatan
-            </Link>
+            </Link>}
           </CardContent>
         </Card>
 
@@ -210,7 +213,7 @@ export function RencanaForm({ record, periods: { periods, active }, gap, history
               <div className="grid gap-4 sm:grid-cols-3">
                 <Field data-field="opd" data-invalid={!!errors.opd || undefined} className="sm:col-span-3">
                   <FieldLabel htmlFor="opd">Perangkat daerah pelaksana</FieldLabel>
-                  <Select value={values.opd || undefined} onValueChange={(v) => set("opd", v)}>
+                  <Select disabled={!!lockedOpd} value={values.opd || undefined} onValueChange={(v) => set("opd", v)}>
                     <SelectTrigger id="opd" className="w-full" aria-invalid={!!errors.opd || undefined}>
                       <SelectValue placeholder="Pilih Perangkat Daerah" />
                     </SelectTrigger>

@@ -45,7 +45,7 @@ function Sidebar({ user, onNavigate }: { user: CmsUser; onNavigate?: () => void 
   return (
     <div className="flex min-h-full shrink-0 flex-col gap-8 px-4 py-6">
       <Logo href="/cms" subtitle="CMS · Kabupaten Gresik" className="px-1" />
-      <SidebarNav items={navFor(cmsNav, user.perms)} badges={user.badges} onNavigate={onNavigate} />
+      <SidebarNav items={navFor(cmsNav, user)} badges={user.badges} onNavigate={onNavigate} />
       <div className="mt-auto flex items-center gap-3 rounded-xl bg-card/70 p-2.5">
         <Avatar className="size-9">
           <AvatarFallback className="bg-brand-teal font-bold text-brand-charcoal">{initials(user.name)}</AvatarFallback>

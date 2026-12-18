@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { assertPeriodWritable, type Actor } from "@/lib/permissions";
+import { assertPeriodWritable, can, type Actor } from "@/lib/permissions";
 import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
 import type { RencanaIndicator, RencanaLink, RencanaRecord } from "@/lib/types";
@@ -121,11 +121,13 @@ async function loadRencanaSummary(period: string | null) {
   };
 }
 
-async function ids(client: PoolClient, v: Pick<RencanaValues, "opd" | "period">, batch?: ImportBatch) {
+async function ids(client: PoolClient, actor: Actor, v: Pick<RencanaValues, "opd" | "period">, batch?: ImportBatch) {
   const read = batch?.lookup ?? ((sql: string, params: unknown[]) => client.query(sql, params));
   const { rows } = await read("select (select id from opd where code = $1) as opd_id, (select id from architecture_periods where name = $2) as period_id", [v.opd, v.period]);
   if (!rows[0].opd_id) throw new Error("Perangkat daerah tidak ditemukan.");
   if (!rows[0].period_id) throw new Error(`Periode “${v.period}” belum terdaftar. Tambahkan di Pengaturan › Periode Arsitektur.`);
+  if (!can.read(actor, rows[0].opd_id, v.period)) throw new Error("OPD tujuan di luar cakupan akun Anda.");
+  assertPeriodWritable(actor, v.period);
   return { opd_id: rows[0].opd_id as string, period_id: rows[0].period_id as string };
 }
 
@@ -146,7 +148,7 @@ const COLS = "name, year, sasaran, inisiatif, muatan, program, target, jumlah, s
 const N = COLS.split(", ").length;
 
 export async function insertRencana(client: PoolClient, v: RencanaValues, actor: Actor, extra: { code?: string; deferredFrom?: string; sample?: boolean } = {}, batch?: ImportBatch) {
-  const ref = await ids(client, v, batch);
+  const ref = await ids(client, actor, v, batch);
   const code = extra.code || (await nextCode(client, v.muatan, batch));
   const values = [code, ...columns(v), ref.opd_id, ref.period_id, actor.id, extra.deferredFrom ?? null, extra.sample ?? false];
   const { rows } = await client.query(
@@ -215,13 +217,13 @@ export function createRencana(v: RencanaValues, actor: Actor) {
 
 export function updateRencana(id: string, v: RencanaValues, actor: Actor) {
   return tx(async (client) => {
-    const ref = await ids(client, v);
+    const ref = await ids(client, actor, v);
     const old = await client.query(
-      `select r.code, r.name, r.year, r.sasaran, r.muatan, r.status, o.code as opd_code, ap.name as period_name
+      `select r.code, r.name, r.year, r.sasaran, r.muatan, r.status, r.opd_id, o.code as opd_code, ap.name as period_name
        from roadmap_items r join opd o on o.id=r.opd_id join architecture_periods ap on ap.id=r.period_id where r.id=$1 for update of r`,
       [id],
     );
-    if (!old.rows[0]) throw new Error("Kegiatan rencana tidak ditemukan.");
+    if (!old.rows[0] || !can.read(actor, old.rows[0].opd_id, old.rows[0].period_name)) throw new Error("Kegiatan rencana tidak ditemukan.");
     const { rowCount } = await client.query(`${UPDATE} where id = $1`, [id, ...columns(v), ref.opd_id, ref.period_id, actor.id]);
     if (!rowCount) throw new Error("Kegiatan rencana tidak ditemukan.");
     if (v.tautan) await saveLinks(client, id, v.tautan);
@@ -310,9 +312,9 @@ export function importRows(rows: (RencanaValues & { code?: string | null })[], a
       skipped = 0;
     const codes = rows.map((r) => r.code).filter((c): c is string => !!c);
     const found = codes.length
-      ? (await client.query("select r.id, r.code, ap.name as period from roadmap_items r join architecture_periods ap on ap.id = r.period_id where r.code = any($1)", [codes])).rows
+      ? (await client.query("select r.id, r.code, r.opd_id, ap.name as period from roadmap_items r join architecture_periods ap on ap.id = r.period_id where r.code = any($1) for update of r", [codes])).rows
       : [];
-    const byKey = new Map(found.map((r) => [`${r.code}|${r.period}`, r.id as string]));
+    const byKey = new Map(found.map((r) => [`${r.code}|${r.period}`, r]));
     const batch = importBatch(client, "roadmap_items", codes);
     for (const row of rows) {
       const existing = row.code ? byKey.get(`${row.code}|${row.period}`) : undefined;
@@ -321,9 +323,10 @@ export function importRows(rows: (RencanaValues & { code?: string | null })[], a
           skipped++;
           continue;
         }
-        const ref = await ids(client, row, batch);
-        await client.query(`${UPDATE} where id = $1`, [existing, ...columns(row), ref.opd_id, ref.period_id, actor.id]);
-        if (row.tautan) await saveLinks(client, existing, row.tautan);
+        if (!can.read(actor, existing.opd_id, existing.period)) throw new Error("Kegiatan berada di luar cakupan akun Anda.");
+        const ref = await ids(client, actor, row, batch);
+        await client.query(`${UPDATE} where id = $1`, [existing.id, ...columns(row), ref.opd_id, ref.period_id, actor.id]);
+        if (row.tautan) await saveLinks(client, existing.id, row.tautan);
         updated++;
       } else {
         await insertRencana(client, row, actor, { code: row.code ?? undefined }, batch);

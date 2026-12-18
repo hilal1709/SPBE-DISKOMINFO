@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zipSync } from "fflate";
-import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus } from "@/lib/cms/guards";
+import { assertImportUpdate, assertRecordTarget, assertStillEditable, importStatus, importUpdateStatus } from "@/lib/cms/guards";
+import { deleteWithAudit, lockRecord } from "@/lib/cms/audit";
+import type { PoolClient } from "pg";
 import { defaultsFor, reviewTarget, type Actor } from "@/lib/permissions";
 import { assertAiInput } from "@/lib/security/rate-limit";
 import { arg, idSchema, importOptions, importRows, reviewArgs, roleKey, saveOptions, yearSchema } from "@/lib/security/schemas";
 import { sessionHash } from "@/lib/security/session";
-import { MAX_UPLOAD_BYTES, assertUploadFile, readWorkbook, unzipSafe, uploadBudget } from "@/lib/security/upload";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB, assertUploadFile, readWorkbook, unzipSafe, uploadBudget } from "@/lib/security/upload";
 
 const actor = (role: "operator_opd" | "superadmin", opdId: string | null = "opd-a"): Actor =>
   ({ id: "u", name: "Uji", role, roleName: role, opdId, demo: false, perms: defaultsFor(role) });
@@ -28,9 +30,10 @@ test("status impor hanya draf/diajukan", () => {
   for (const s of ["approved", "verified", "rejected", undefined, 1]) assert.throws(() => importStatus(s));
 });
 
-test("langsung ajukan pada impor juga mengajukan data lama dan data yang dikembalikan", () => {
+test("impor hanya mengajukan draf dan data yang dikembalikan, tanpa menurunkan status review", () => {
   for (const current of ["draft", "rejected", "submitted", "verified", "approved"] as const) {
-    assert.equal(importUpdateStatus(current, "submitted"), "submitted");
+    const expected = current === "draft" || current === "rejected" ? "submitted" : current;
+    assert.equal(importUpdateStatus(current, "submitted"), expected);
     assert.equal(importUpdateStatus(current, "draft"), current);
   }
   assert.throws(() => importUpdateStatus("draft", "approved"));
@@ -44,9 +47,43 @@ test("impor tidak boleh menimpa rekaman OPD lain atau yang sedang ditinjau", () 
   assert.doesNotThrow(() => assertImportUpdate(actor("superadmin", null), { code: "A", status: "approved", opd_id: "opd-b" }));
 });
 
-test("sunting dicek ulang di transaksi", () => {
-  assert.doesNotThrow(() => assertStillEditable(actor("operator_opd"), "rejected"));
-  assert.throws(() => assertStillEditable(actor("operator_opd"), "approved"));
+test("sunting memeriksa status, OPD dan periode rekaman terkunci", () => {
+  const op = { ...actor("operator_opd"), activePeriod: "aktif" };
+  const row = { status: "rejected" as const, opdId: "opd-a", period: "aktif" };
+  assert.doesNotThrow(() => assertStillEditable(op, row));
+  assert.throws(() => assertStillEditable(op, { ...row, status: "approved" }));
+  assert.throws(() => assertStillEditable(op, { ...row, opdId: "opd-b" }));
+  assert.throws(() => assertStillEditable(op, { ...row, period: "lama" }));
+});
+
+test("tujuan simpan dan impor harus sesuai dengan ikatan OPD dan periode", () => {
+  const op = { ...actor("operator_opd"), activePeriod: "aktif" };
+  for (const mode of ["create", "edit"] as const) {
+    assert.doesNotThrow(() => assertRecordTarget(op, "opd-a", "aktif", mode));
+    assert.throws(() => assertRecordTarget(op, "opd-b", "aktif", mode));
+    assert.throws(() => assertRecordTarget(op, "opd-a", "lama", mode));
+    assert.throws(() => assertRecordTarget({ ...op, opdId: null }, "opd-a", "aktif", mode));
+  }
+  assert.throws(() => assertRecordTarget(actor("superadmin"), "opd-b", "aktif", "create"));
+  assert.doesNotThrow(() => assertRecordTarget(actor("superadmin", null), "opd-b", "aktif", "create"));
+});
+
+test("enam domain menolak perubahan status dan penghapusan di luar cakupan sebelum menulis", async () => {
+  const op = { ...actor("operator_opd"), activePeriod: "aktif" };
+  for (const domain of ["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan"] as const) {
+    for (const [opdId, period] of [["opd-b", "aktif"], ["opd-a", "lama"]]) {
+      const queries: string[] = [];
+      const client = { query: async (sql: string) => {
+        queries.push(sql);
+        return { rows: [{ status: "draft", opdId, period }] };
+      } } as unknown as PoolClient;
+      await assert.rejects(lockRecord(client, domain, "id", op, "edit"), /tidak ditemukan/);
+      await assert.rejects(lockRecord(client, domain, "id", op, "review"), /tidak ditemukan/);
+      await assert.rejects(deleteWithAudit(client, domain, "id", op), /tidak ditemukan/);
+      assert.equal(queries.length, 3);
+      for (const sql of queries) assert.match(sql, /^select .*opd_id[\s\S]*for update of r/i);
+    }
+  }
 });
 
 test("budget zip dibagi semua tingkat", () => {
@@ -83,9 +120,9 @@ test("argumen server action divalidasi sebelum ke database", () => {
   assert.throws(() => arg(roleKey, "superadmin' or '1"));
 });
 
-test("unggahan di atas 12 MB ditolak sebelum dibaca", () => {
+test("unggahan di atas batas konfigurasi ditolak sebelum dibaca", () => {
   assert.throws(() => assertUploadFile(null, "Pilih berkas"), /Pilih berkas/);
-  assert.throws(() => assertUploadFile(new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "a.xlsx"), "x"), /12 MB/);
+  assert.throws(() => assertUploadFile(new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "a.xlsx"), "x"), new RegExp(`${MAX_UPLOAD_MB} MB`));
   assert.doesNotThrow(() => assertUploadFile(new File([new Uint8Array(10)], "a.xlsx"), "x"));
 });
 

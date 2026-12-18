@@ -1,5 +1,17 @@
-import { can, type Actor } from "@/lib/permissions";
+import { assertPeriodWritable, can, type Actor } from "@/lib/permissions";
 import type { SubmissionStatus } from "@/lib/types";
+
+/** Ikatan akun menentukan OPD data baru, sedangkan perubahan mengikuti cakupan akses rekaman. */
+export function formOpdId(actor: Actor, mode: "create" | "edit") {
+  return mode === "create" && actor.opdId ? actor.opdId : can.lockedOpd(actor);
+}
+
+/** Periksa ID tujuan yang benar-benar akan disimpan, termasuk hasil pemetaan kode saat impor. */
+export function assertRecordTarget(actor: Actor, opdId: string, period: string, mode: "create" | "edit") {
+  const locked = formOpdId(actor, mode);
+  if (!opdId || (locked && locked !== opdId)) throw new Error("OPD tujuan di luar cakupan akun Anda.");
+  assertPeriodWritable(actor, period);
+}
 
 /** Status awal baris impor dari klien: hanya draf atau diajukan (tervalidasi tetap lewat alur review). */
 export function importStatus(status: unknown): "draft" | "submitted" {
@@ -14,9 +26,9 @@ export function assertImportUpdate(actor: Actor, existing: { code: string; statu
   }
 }
 
-/** Dicek ulang di dalam transaksi (baris terkunci): status bisa berubah (mis. disetujui) sejak halaman sunting dibuka. */
-export function assertStillEditable(actor: Actor, status: SubmissionStatus) {
-  if (!can.edit(actor, { status, opdId: actor.opdId })) throw new Error("Status rekaman sudah berubah sehingga tidak dapat disunting. Muat ulang halaman.");
+/** Gunakan OPD dan periode dari baris terkunci, bukan dari formulir atau profil pengguna. */
+export function assertStillEditable(actor: Actor, record: { status: SubmissionStatus; opdId: string; period: string }) {
+  if (!can.edit(actor, record)) throw new Error("Rekaman tidak dapat disunting. Muat ulang halaman.");
 }
 
 /** Pilihan ajukan juga berlaku pada data lama; simpan draf tidak menarik status review yang sudah ada. */

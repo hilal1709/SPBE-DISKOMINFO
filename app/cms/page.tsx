@@ -21,7 +21,7 @@ export default async function CmsPage() {
     infrastrukturSummary(scope, period),
     keamananSummary(scope, period),
     can.manageRencana(actor) ? rencanaSummary(period).catch(() => null) : null,
-    can.manageRencana(actor) ? gapSummary(period).catch(() => null) : null,
+    can.manageRencana(actor) && can.viewGap(actor) ? gapSummary(period, scope).catch(() => null) : null,
   ]);
   // Aktivitas terbaru gabungan semua domain.
   const recent = [

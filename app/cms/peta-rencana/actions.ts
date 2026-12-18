@@ -17,16 +17,15 @@ import * as periods from "@/lib/probis/periods";
 import { deleteMuatan, muatanBookSafe, saveMuatan } from "@/lib/peta-rencana/muatan-repo";
 import { muatanKeyOf } from "@/lib/peta-rencana/muatan";
 
-/** Hanya Diskominfo (Admin Operator) dan tim Diskominfo yang mengelola Peta Rencana. */
-async function manager() {
+async function manager(allowed: (actor: Actor) => boolean = can.manageRencana) {
   const actor = await currentActor();
-  if (!can.manageRencana(actor)) throw new Error("Peta Rencana dikelola oleh Admin Operator Diskominfo.");
+  if (!allowed(actor)) throw new Error("Anda tidak memiliki izin untuk tindakan ini di Peta Rencana.");
   return actor;
 }
 
 async function assertRencanaWritable(actor: Actor, id: string) {
   const record = await repo.getRencana(id);
-  if (!record) throw new Error("Kegiatan tidak ditemukan.");
+  if (!record || !can.read(actor, record.opdId, record.period)) throw new Error("Kegiatan tidak ditemukan.");
   assertPeriodWritable(actor, record.period);
   return record;
 }
@@ -45,9 +44,7 @@ export async function saveRencana(input: RencanaInput, options: { id?: string })
   if (!isValid(editOptions, options)) return { ok: false, error: "Data tidak valid." };
   try {
     const actor = await manager();
-    const current = options.id ? await repo.getRencana(options.id) : null;
-    if (options.id && !current) throw new Error("Kegiatan tidak ditemukan.");
-    if (current) assertPeriodWritable(actor, current.period);
+    const current = options.id ? await assertRencanaWritable(actor, options.id) : null;
     const parsed = makeRencanaInput(current).safeParse(input);
     if (!parsed.success) return { ok: false, error: "Periksa kembali isian yang ditandai.", fields: fieldErrors(parsed.error.issues) };
     assertPeriodWritable(actor, parsed.data.period);
@@ -130,7 +127,7 @@ export async function undoDeferRencana(id: string, newId: string, previous: Renc
 }
 
 async function importContext(rows: { code?: unknown; tautanRaw?: unknown }[]) {
-  const actor = await manager();
+  const actor = await manager(can.importRencana);
   const codes = rows.map((r) => r.code).filter((c): c is string => typeof c === "string" && !!c);
   const linkCodes = [...new Set(rows.flatMap((r) => parseLinkLines(typeof r.tautanRaw === "string" ? r.tautanRaw : null).map((l) => l.code)))].slice(0, 20000);
   const period = periodScope(actor);
@@ -144,7 +141,7 @@ async function importContext(rows: { code?: unknown; tautanRaw?: unknown }[]) {
 export async function previewRencanaImport(form: FormData): Promise<ActionResult<RencanaImportResult>> {
   try {
     // Izin dicek sebelum berkas dibaca: mengurai .xlsx/.zip itu berat dan tidak boleh dipicu tanpa hak impor.
-    await assertImportQuota((await manager()).id);
+    await assertImportQuota((await manager(can.importRencana)).id);
     const file = form.get("file");
     assertUploadFile(file, "Pilih berkas .xlsx.");
     setPdBook(await opdBookSafe());
@@ -161,7 +158,7 @@ export async function commitRencanaImport(rows: RencanaImportRow[], options: { u
   try {
     arg(importRows, rows);
     arg(updateOption, options);
-    await assertImportQuota((await manager()).id);
+    await assertImportQuota((await manager(can.importRencana)).id);
     const { actor, ctx } = await importContext(rows);
     setPdBook(await opdBookSafe());
     const valid = flagInactivePd(validateRows(rows, ctx)).filter((r) => !r.issues.some((i) => i.level === "error"));
@@ -188,7 +185,7 @@ export async function saveIndicator(input: unknown): Promise<ActionResult<{ id: 
   const parsed = indicatorInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Periksa kembali isian indikator.", fields: fieldErrors(parsed.error.issues) };
   try {
-    const actor = await manager();
+    const actor = await manager(can.manageIndicators);
     assertPeriodWritable(actor, parsed.data.period);
     if (parsed.data.id) await assertIndicatorWritable(actor, parsed.data.id);
     const id = await repo.saveIndicator(parsed.data);
@@ -202,7 +199,7 @@ export async function saveIndicator(input: unknown): Promise<ActionResult<{ id: 
 export async function deleteIndicator(id: string): Promise<ActionResult> {
   try {
     arg(idSchema, id);
-    const actor = await manager();
+    const actor = await manager(can.manageIndicators);
     await assertIndicatorWritable(actor, id);
     await repo.deleteIndicator(id);
     refresh();
@@ -217,7 +214,7 @@ export async function saveMuatanAction(input: unknown): Promise<ActionResult<{ k
   const parsed = muatanInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: "Periksa kembali isian yang ditandai.", fields: fieldErrors(parsed.error.issues) };
   try {
-    await manager();
+    await manager(can.manageMuatan);
     const book = await muatanBookSafe();
     const v = parsed.data;
     const key = v.key || muatanKeyOf(v.label);
@@ -239,7 +236,7 @@ export async function saveMuatanAction(input: unknown): Promise<ActionResult<{ k
 export async function deleteMuatanAction(key: string): Promise<ActionResult> {
   try {
     arg(z.string().trim().min(1).max(60), key);
-    await manager();
+    await manager(can.manageMuatan);
     await deleteMuatan(key);
     refresh({ reference: true });
     return { ok: true, data: undefined };

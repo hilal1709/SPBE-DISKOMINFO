@@ -9,7 +9,7 @@ import { listOpd, listUsers } from "@/lib/pengguna/repo";
 
 export default async function UsersPage() {
   const actor = await currentActor();
-  if (!can.manageUsers(actor)) return <NoAccess title="Halaman ini untuk Superadmin" />;
+  if (!can.manageUsers(actor)) return <NoAccess title="Anda tidak memiliki izin mengelola akun pengguna" />;
   if (!getDb())
     return (
       <Card>

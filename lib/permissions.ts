@@ -18,8 +18,9 @@ export const permissionCatalog = [
   { group: "Data ajuan", key: "create", label: "Tambah data" },
   { group: "Data ajuan", key: "edit", label: "Ubah ajuan draf atau dikembalikan" },
   { group: "Data ajuan", key: "editAny", label: "Ubah data pada status apa pun" },
-  { group: "Data ajuan", key: "import", label: "Impor Excel" },
-  { group: "Data ajuan", key: "export", label: "Ekspor data" },
+  { group: "Data ajuan", key: "import", label: "Impor Excel enam domain" },
+  { group: "Data ajuan", key: "export", label: "Ekspor data enam domain" },
+  { group: "Data ajuan", key: "view.keamanan", label: "Ekspor Keamanan lintas OPD", hint: "Memerlukan izin ekspor data dan akses semua OPD." },
   { group: "Verifikasi", key: "verify.probis", label: "Verifikasi Proses Bisnis" },
   { group: "Verifikasi", key: "verify.layanan", label: "Verifikasi Layanan" },
   { group: "Verifikasi", key: "verify.data", label: "Verifikasi Data" },
@@ -32,16 +33,37 @@ export const permissionCatalog = [
   { group: "Referensi", key: "ref.rad", label: "Kelola referensi RAD" },
   { group: "Referensi", key: "ref.raa", label: "Kelola referensi RAA" },
   { group: "Referensi", key: "ref.rai", label: "Kelola referensi RAI" },
-  { group: "Perencanaan", key: "rencana", label: "Kelola gap analysis & peta rencana" },
-  { group: "Perencanaan", key: "view.gap", label: "Lihat gap analysis" },
-  { group: "Perencanaan", key: "view.keamanan", label: "Lihat dashboard Keamanan" },
+  { group: "Gap Analysis", key: "view.gap", label: "Lihat Gap Analysis", hint: "Jika dicabut, izin kelola dan ekspor gap juga dicabut." },
+  { group: "Gap Analysis", key: "manage.gap", label: "Kelola temuan dan pindai gap", hint: "Untuk mengusulkan atau menolak kegiatan, perlu izin kelola kegiatan Peta Rencana." },
+  { group: "Gap Analysis", key: "export.gap", label: "Ekspor Gap Analysis" },
+  { group: "Peta Rencana", key: "rencana", label: "Kelola kegiatan Peta Rencana" },
+  { group: "Peta Rencana", key: "rencana.indikator", label: "Kelola Indikator & Target" },
+  { group: "Peta Rencana", key: "rencana.muatan", label: "Kelola Muatan", hint: "Perubahan muatan berlaku untuk semua periode." },
+  { group: "Peta Rencana", key: "import.rencana", label: "Impor kegiatan Peta Rencana", hint: "Termasuk memperbarui kegiatan melalui Excel." },
+  { group: "Peta Rencana", key: "export.rencana", label: "Ekspor Peta Rencana dan indikator" },
   { group: "Pengaturan", key: "periods", label: "Kelola periode arsitektur", hint: "Bisa berganti periode dan mengubah data periode nonaktif sesuai izin data" },
-  { group: "Pengaturan", key: "users", label: "Kelola akun & hak akses" },
+  { group: "Pengaturan", key: "opd", label: "Kelola Perangkat Daerah", hint: "Tambah, ubah, nonaktifkan, dan gabungkan OPD pada periode yang dapat diubah." },
+  { group: "Pengaturan", key: "users", label: "Kelola akun pengguna", hint: "Hanya Superadmin yang dapat mengatur peran dan hak akses." },
 ] as const;
 
 export type Permission = (typeof permissionCatalog)[number]["key"];
 export const allPermissions: Permission[] = permissionCatalog.map((p) => p.key);
 export const isPermission = (key: string): key is Permission => (allPermissions as string[]).includes(key);
+
+export function togglePermission(current: Permission[], key: Permission, enabled: boolean) {
+  const next = new Set(current);
+  if (enabled) {
+    next.add(key);
+    if (key === "manage.gap" || key === "export.gap") next.add("view.gap");
+  } else {
+    next.delete(key);
+    if (key === "view.gap") {
+      next.delete("manage.gap");
+      next.delete("export.gap");
+    }
+  }
+  return [...next];
+}
 
 const except = (...keys: Permission[]) => allPermissions.filter((k) => !keys.includes(k));
 
@@ -51,13 +73,13 @@ const except = (...keys: Permission[]) => allPermissions.filter((k) => !keys.inc
  * memvalidasi akhir, pimpinan hanya melihat. Dipakai bila peran belum diatur di database.
  */
 export const defaultGrants: Record<BuiltinRole, Permission[]> = {
-  operator_opd: ["create", "edit", "import", "export"],
-  organisasi: ["readAll", "verify.probis", "verify.layanan", "export"],
-  validator_data: ["readAll", "verify.data", "export", "ref.rab", "ref.ral", "ref.rad", "ref.raa", "ref.rai", "view.gap", "view.keamanan"],
-  validator_aplikasi: ["readAll", "verify.aplikasi", "export", "ref.raa", "view.gap", "view.keamanan"],
-  validator_infrastruktur: ["readAll", "verify.infrastruktur", "export", "ref.rai", "view.gap", "view.keamanan"],
-  validator_keamanan: ["readAll", "verify.keamanan", "export", "view.gap", "view.keamanan"],
-  operator_diskominfo: ["readAll", "export", "rencana", "view.gap", "view.keamanan"],
+  operator_opd: ["create", "edit", "import", "export", "export.rencana"],
+  organisasi: ["readAll", "verify.probis", "verify.layanan", "export", "export.rencana"],
+  validator_data: ["readAll", "verify.data", "export", "export.rencana", "ref.rab", "ref.ral", "ref.rad", "ref.raa", "ref.rai", "view.gap", "export.gap", "view.keamanan"],
+  validator_aplikasi: ["readAll", "verify.aplikasi", "export", "export.rencana", "ref.raa", "view.gap", "export.gap", "view.keamanan"],
+  validator_infrastruktur: ["readAll", "verify.infrastruktur", "export", "export.rencana", "ref.rai", "view.gap", "export.gap", "view.keamanan"],
+  validator_keamanan: ["readAll", "verify.keamanan", "export", "export.rencana", "view.gap", "export.gap", "view.keamanan"],
+  operator_diskominfo: ["readAll", "export", "rencana", "rencana.indikator", "rencana.muatan", "import.rencana", "export.rencana", "view.gap", "manage.gap", "export.gap", "view.keamanan"],
   admin: except("editAny", "verify.probis", "verify.layanan", "verify.data", "verify.aplikasi", "verify.infrastruktur", "verify.keamanan", "users"),
   pimpinan: ["readAll", "view.gap", "view.keamanan"],
   superadmin: allPermissions,
@@ -136,7 +158,7 @@ export const can = {
   /** Boleh membaca rincian (riwayat review, dsb.) baris milik OPD ini? */
   read: (a: Actor, opdId: string | null | undefined, period: string) =>
     canReadPeriod(a, period) && inOpd(a, opdId),
-  create: (a: Actor) => has(a, "create"),
+  create: (a: Actor) => has(a, "create") && (!!a.opdId || has(a, "readAll")),
   edit: (a: Actor, r: Pick<ProbisRecord, "status"> & { opdId?: string | null; period?: string }) =>
     (!r.period || canWritePeriod(a, r.period)) && inOpd(a, r.opdId) &&
     (has(a, "editAny") || (editable.has(r.status) && has(a, "edit"))),
@@ -153,15 +175,25 @@ export const can = {
   managePeriods: (a: Actor) => a.role === lockedRole || has(a, "periods"),
   /** Pengelola referensi arsitektur per jenis; tanpa jenis = salah satu referensi. */
   manageReference: (a: Actor, kind?: RefKind) => (kind ? has(a, `ref.${kind}`) : a.perms.some((p) => p.startsWith("ref."))),
-  /** Dashboard Keamanan (wajib login). */
-  viewKeamanan: (a: Actor) => has(a, "view.keamanan"),
-  /** Pengelola gap analysis & peta rencana. */
+  exportKeamanan: (a: Pick<Actor, "perms">) => has(a, "export") && (!has(a, "readAll") || has(a, "view.keamanan")),
   manageRencana: (a: Actor) => has(a, "rencana"),
-  /** Gap Analysis berisi penilaian internal. */
+  manageIndicators: (a: Actor) => has(a, "rencana.indikator"),
+  manageMuatan: (a: Actor) => has(a, "rencana.muatan"),
+  importRencana: (a: Actor) => has(a, "import.rencana"),
+  exportRencana: (a: Actor) => has(a, "export.rencana"),
   viewGap: (a: Actor) => has(a, "view.gap"),
+  manageGap: (a: Actor) => can.viewGap(a) && has(a, "manage.gap"),
+  exportGap: (a: Actor) => can.viewGap(a) && has(a, "export.gap"),
+  proposeGap: (a: Actor) => can.manageGap(a) && can.manageRencana(a),
+  manageOpd: (a: Actor) => has(a, "opd"),
   manageUsers: (a: Actor) => has(a, "users"),
-  /** Tanpa akses semua OPD, pengguna wajib memilih OPD-nya sendiri. */
-  lockedOpd: (a: Actor) => (has(a, "readAll") ? null : a.opdId),
+  manageAccess: (a: Pick<Actor, "role" | "perms">) => a.role === lockedRole && has(a, "users"),
+  /** null hanya untuk akses lintas OPD. Akun tanpa cakupan tidak boleh membuka filter. */
+  lockedOpd: (a: Actor) => {
+    if (has(a, "readAll")) return null;
+    if (!a.opdId) throw new Error("Akun belum memiliki cakupan OPD.");
+    return a.opdId;
+  },
   /** Boleh bertindak pada tahap ini? */
   review: (a: Actor, stage: ReviewStage, domain: ReviewDomain = "probis") => (stage === "verifikasi" ? can.verify(a, domain) : can.validate(a)),
 };

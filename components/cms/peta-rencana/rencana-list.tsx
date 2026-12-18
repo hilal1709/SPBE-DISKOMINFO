@@ -28,7 +28,7 @@ type Tab = "all" | Status;
 const tabs: { value: Tab; label: string }[] = [{ value: "all", label: "Semua" }, ...statusKeys.map((k) => ({ value: k, label: statusConfig[k].label }))];
 
 /** Daftar kegiatan Peta Rencana CMS: tab status pelaksanaan, filter periode/tahun/PD/muatan, detail via pop-up. */
-export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly = false, openHighGaps = 0 }: { rows: RencanaRecord[]; periods: PeriodOptions; canManage: boolean; canExport: boolean; /** Ekspor dibatasi OPD akun (B17). */ exportOwnOnly?: boolean; /** Gap prioritas tinggi yang masih terbuka di periode aktif. */ openHighGaps?: number }) {
+export function RencanaList({ rows, periods, canManage, canImport, canExport, opdScope, openHighGaps = 0 }: { rows: RencanaRecord[]; periods: PeriodOptions; canManage: boolean; canImport: boolean; canExport: boolean; /** Ekspor dibatasi OPD akun (B17). */ opdScope: string | null; /** Gap prioritas tinggi yang masih terbuka di periode aktif. */ openHighGaps?: number }) {
   const opd = useOpd();
   const muatanBook = useMuatan();
   const [tab, setTab] = useState<Tab>("all");
@@ -57,17 +57,17 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
       <Card data-reveal>
         <EmptyState illustration="roadmap" title="Peta rencana masih kosong" description="Susun kegiatan target arsitektur per tahun, atau impor dari Excel.">
           {canManage && (
-            <>
-              <Button asChild variant="teal">
-                <Link href="/cms/peta-rencana/baru">
-                  <Icon icon={Add01Icon} size={16} />
-                  Tambah kegiatan
-                </Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link href="/cms/peta-rencana/impor">Impor Excel</Link>
-              </Button>
-            </>
+            <Button asChild variant="teal">
+              <Link href="/cms/peta-rencana/baru">
+                <Icon icon={Add01Icon} size={16} />
+                Tambah kegiatan
+              </Link>
+            </Button>
+          )}
+          {canImport && (
+            <Button asChild variant="outline">
+              <Link href="/cms/peta-rencana/impor">Impor Excel</Link>
+            </Button>
           )}
         </EmptyState>
       </Card>
@@ -112,10 +112,10 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
         actions={
           <>
             {canExport && (
-              <Button asChild variant="outline" title={exportOwnOnly ? "Ekspor berisi kegiatan OPD Anda" : undefined}>
+              <Button asChild variant="outline" title={opdScope ? "Ekspor berisi kegiatan OPD Anda" : undefined}>
                 <a href={`/api/export/peta-rencana?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />
-                  {exportOwnOnly ? "Ekspor OPD saya" : "Ekspor"}
+                  {opdScope ? "Ekspor OPD saya" : "Ekspor"}
                 </a>
               </Button>
             )}
@@ -150,7 +150,7 @@ export function RencanaList({ rows, periods, canManage, canExport, exportOwnOnly
         ]}
       />
 
-      {selected && <RencanaDetail record={selected} canManage={canManage} onClose={() => setSelectedId(null)} />}
+      {selected && <RencanaDetail record={selected} canManage={canManage && (!opdScope || selected.opdId === opdScope)} onClose={() => setSelectedId(null)} />}
     </Reveal>
   );
 }

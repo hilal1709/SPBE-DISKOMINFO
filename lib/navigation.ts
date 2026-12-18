@@ -4,7 +4,7 @@ import {
   ServerStack01Icon, Settings02Icon, ShieldKeyIcon, Target02Icon, TaskAdd01Icon, TaskDone01Icon, UserGroupIcon, UserLock01Icon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@/components/icon";
-import type { Permission } from "@/lib/permissions";
+import { can, type Actor, type Permission } from "@/lib/permissions";
 
 export type NavItem = {
   href: string;
@@ -12,7 +12,7 @@ export type NavItem = {
   icon: IconSvgElement;
   section: string;
   /** Hak akses yang diperlukan (salah satu cukup); kosong = semua pengguna. */
-  perm?: Permission | Permission[];
+  perm?: Permission | Permission[] | ((user: Pick<Actor, "role" | "perms">) => boolean);
   /** Modul belum tersedia (ditandai "Segera"). */
   soon?: boolean;
   /** Wajib login (portal); ditandai gembok selama pengunjung belum masuk. */
@@ -116,7 +116,7 @@ export const cmsNav: NavEntry[] = [
       { href: "/cms/keamanan/baru", label: "Tambah Kegiatan", icon: TaskAdd01Icon, section: "Tambah Kegiatan Keamanan", description: "Isi kegiatan baru, dibantu AI", perm: "create" },
       { href: "/cms/keamanan/verifikasi", label: "Verifikasi", icon: CheckListIcon, section: "Verifikasi Keamanan", description: "Verifikator Keamanan Diskominfo memeriksa ajuan OPD", perm: "verify.keamanan", badgeKey: "keamananSubmitted" },
       { href: "/cms/keamanan/validasi", label: "Validasi", icon: CheckmarkBadge01Icon, section: "Validasi Keamanan", description: "Tim Diskominfo memvalidasi akhir sebelum tayang", perm: "validate", badgeKey: "keamananVerified" },
-      { href: "/cms/keamanan/impor", label: "Impor & Ekspor", icon: FileImportIcon, section: "Impor & Ekspor Keamanan", description: "Unggah template kegiatan atau zip arsitektur", perm: ["import", "export"] },
+      { href: "/cms/keamanan/impor", label: "Impor & Ekspor", icon: FileImportIcon, section: "Impor & Ekspor Keamanan", description: "Unggah template kegiatan atau zip arsitektur", perm: (user) => user.perms.includes("import") || can.exportKeamanan(user) },
     ],
   },
   {
@@ -126,9 +126,9 @@ export const cmsNav: NavEntry[] = [
       { href: "/cms/gap-analysis", label: "Gap Analysis", icon: GitCompareIcon, section: "Gap Analysis", description: "Kesenjangan AS-IS terhadap target arsitektur", perm: "view.gap" },
       { href: "/cms/peta-rencana", label: "Peta Rencana", icon: Route01Icon, section: "Peta Rencana", description: "Kegiatan target arsitektur per tahun" },
       { href: "/cms/peta-rencana/baru", label: "Tambah Kegiatan", icon: TaskAdd01Icon, section: "Tambah Kegiatan Rencana", description: "Isi kegiatan rencana baru", perm: "rencana" },
-      { href: "/cms/peta-rencana/indikator", label: "Indikator & Target", icon: Target02Icon, section: "Indikator Peta Rencana", description: "Target indikator sasaran per tahun", perm: "rencana" },
-      { href: "/cms/peta-rencana/muatan", label: "Muatan", icon: Target02Icon, section: "Muatan Peta Rencana", description: "Tambah atau hapus fokus arsitektur kegiatan", perm: "rencana" },
-      { href: "/cms/peta-rencana/impor", label: "Impor & Ekspor", icon: FileImportIcon, section: "Impor & Ekspor Peta Rencana", description: "Unggah atau unduh peta rencana", perm: "rencana" },
+      { href: "/cms/peta-rencana/indikator", label: "Indikator & Target", icon: Target02Icon, section: "Indikator Peta Rencana", description: "Target indikator sasaran per tahun", perm: "rencana.indikator" },
+      { href: "/cms/peta-rencana/muatan", label: "Muatan", icon: Target02Icon, section: "Muatan Peta Rencana", description: "Tambah atau hapus fokus arsitektur kegiatan", perm: "rencana.muatan" },
+      { href: "/cms/peta-rencana/impor", label: "Impor & Ekspor", icon: FileImportIcon, section: "Impor & Ekspor Peta Rencana", description: "Unggah atau unduh peta rencana", perm: ["import.rencana", "export.rencana"] },
     ],
   },
   {
@@ -141,20 +141,19 @@ export const cmsNav: NavEntry[] = [
       { href: "/cms/pengaturan/referensi-raa", label: "Referensi RAA", icon: Layers01Icon, section: "Referensi RAA", description: "Kelola versi, kode, dan nama RAA", perm: "ref.raa" },
       { href: "/cms/pengaturan/referensi-rai", label: "Referensi RAI", icon: Layers01Icon, section: "Referensi RAI", description: "Kelola versi, kode, dan nama RAI", perm: "ref.rai" },
       { href: "/cms/pengaturan/periode", label: "Periode Arsitektur", icon: Calendar03Icon, section: "Periode Arsitektur", description: "Tambah dan aktifkan periode arsitektur", perm: "periods" },
-      { href: "/cms/pengaturan/opd", label: "Perangkat Daerah", icon: Building03Icon, section: "Perangkat Daerah", description: "Nama dan keberlakuan OPD per periode", perm: "periods" },
+      { href: "/cms/pengaturan/opd", label: "Perangkat Daerah", icon: Building03Icon, section: "Perangkat Daerah", description: "Nama dan keberlakuan OPD per periode", perm: "opd" },
       { href: "/cms/pengaturan/pengguna", label: "Akun Pengguna", icon: UserGroupIcon, section: "Akun Pengguna", description: "Tambah, ubah peran, dan nonaktifkan akun", perm: "users" },
-      { href: "/cms/pengaturan/hak-akses", label: "Hak Akses", icon: UserLock01Icon, section: "Hak Akses", description: "Atur izin tiap peran", perm: "users" },
+      { href: "/cms/pengaturan/hak-akses", label: "Hak Akses", icon: UserLock01Icon, section: "Hak Akses", description: "Atur izin tiap peran", perm: can.manageAccess },
     ],
   },
 ];
 
-const allowed = (item: NavItem, perms: Permission[]) => !item.perm || [item.perm].flat().some((p) => perms.includes(p));
-
 /** Menu sesuai hak akses: sub-menu disaring, menu besar tanpa isi dihapus. */
-export function navFor(entries: NavEntry[], perms: Permission[]): NavEntry[] {
+export function navFor(entries: NavEntry[], user: Pick<Actor, "role" | "perms">): NavEntry[] {
+  const allowed = ({ perm }: NavItem) => typeof perm === "function" ? perm(user) : !perm || [perm].flat().some((p) => user.perms.includes(p));
   return entries.flatMap((entry): NavEntry[] => {
-    if (!isGroup(entry)) return allowed(entry, perms) ? [entry] : [];
-    const children = entry.children.filter((c) => allowed(c, perms));
+    if (!isGroup(entry)) return allowed(entry) ? [entry] : [];
+    const children = entry.children.filter(allowed);
     return children.length ? [{ ...entry, children }] : [];
   });
 }

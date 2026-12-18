@@ -4,6 +4,7 @@ import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestKeamanan as suggest, type KeamananSuggestion } from "@/lib/ai/keamanan-suggest";
 import { assertPeriodWritable, can, currentActor, periodScope } from "@/lib/access";
+import { actorForSave } from "@/lib/cms/record-page";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import * as repo from "@/lib/keamanan/cms-repo";
@@ -11,18 +12,10 @@ import { readUpload, validateRows, type KeamananImportResult, type KeamananImpor
 import type { Kegiatan } from "@/lib/keamanan/jenis";
 import { keamananInput, type KeamananInput } from "@/lib/keamanan/schema";
 import * as periods from "@/lib/probis/periods";
-import { opdCodeOf, opdIdOf } from "@/lib/probis/repo";
+import { opdCodeOf } from "@/lib/probis/repo";
 import { assertOpdBerlaku, opdBookSafe } from "@/lib/opd/repo";
 import { flagInactivePd, setPdBook } from "@/lib/probis/import";
 import type { SubmissionStatus } from "@/lib/types";
-
-/** Operator hanya boleh menyimpan untuk OPD-nya sendiri (instansi pelaksana). */
-async function assertOpd(opdCode: string) {
-  const actor = await currentActor();
-  const locked = can.lockedOpd(actor);
-  if (locked && (await opdIdOf(opdCode)) !== locked) throw new Error("Anda hanya dapat mengisi kegiatan OPD Anda.");
-  return actor;
-}
 
 export async function saveKeamanan(input: KeamananInput, options: { id?: string; submit: boolean }): Promise<ActionResult<{ id: string }>> {
   if (!isValid(saveOptions, options)) return { ok: false, error: "Data tidak valid." };
@@ -32,12 +25,12 @@ export async function saveKeamanan(input: KeamananInput, options: { id?: string;
     return { ok: false, error: "Periksa kembali isian yang ditandai.", fields };
   }
   try {
-    const actor = await assertOpd(parsed.data.opd);
+    const actor = await actorForSave(parsed.data.opd, options.id);
     assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getKeamanan(options.id);
-      if (!current) throw new Error("Kegiatan keamanan tidak ditemukan.");
+      if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Kegiatan keamanan tidak ditemukan.");
       await assertOpdBerlaku(parsed.data.opd, parsed.data.period, current.opdCode);
       if (!can.edit(actor, current)) throw new Error("Kegiatan ini tidak dapat diubah pada status sekarang.");
       id = await repo.updateKeamanan(options.id, parsed.data, actor, options.submit);
@@ -58,7 +51,7 @@ export async function deleteKeamanan(id: string): Promise<ActionResult> {
     arg(idSchema, id);
     const actor = await currentActor();
     const current = await repo.getKeamanan(id);
-    if (!current) throw new Error("Kegiatan keamanan tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Kegiatan keamanan tidak ditemukan.");
     if (!can.edit(actor, current)) throw new Error("Hanya draf atau kegiatan yang dikembalikan yang dapat dihapus.");
     if (current.status === "approved") throw new Error("Record yang tayang harus ditarik dari portal dulu sebelum dihapus.");
     await repo.deleteKeamanan(id, actor);
@@ -78,7 +71,7 @@ export async function reviewKeamanan(id: string, decision: Decision, note?: stri
     ({ id, decision, note } = arg(reviewArgs, { id, decision, note }));
     const actor = await currentActor();
     const current = await repo.getKeamanan(id);
-    if (!current) throw new Error("Kegiatan keamanan tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Kegiatan keamanan tidak ditemukan.");
     const from = current.status;
     const { to, note: text } = await decide({ actor, domain: "keamanan", noun: "Kegiatan", record: current, decision, note });
     await repo.transition(id, from, to, actor, text);
@@ -112,7 +105,7 @@ async function importContext(codes: string[]) {
   const actor = await currentActor();
   if (!can.import(actor)) throw new Error("Peran Anda tidak dapat mengimpor kegiatan keamanan.");
   const locked = can.lockedOpd(actor);
-  const [lockedOpd, existing, options] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, periodScope(actor)), periods.cmsPeriodOptions(actor)]);
+  const [lockedOpd, existing, options] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, periodScope(actor), locked), periods.cmsPeriodOptions(actor)]);
   return { actor, ctx: { existing, lockedOpd, periods: options } };
 }
 

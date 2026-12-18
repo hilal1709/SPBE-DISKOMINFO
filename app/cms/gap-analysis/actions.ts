@@ -11,10 +11,9 @@ import { rencanaInput, type RencanaInput } from "@/lib/peta-rencana/schema";
 import { assertOpdBerlaku } from "@/lib/opd/repo";
 import { sasaranStrategis } from "@/lib/probis/reference";
 
-/** Gap Analysis dikelola Diskominfo (Admin Operator) dan tim Diskominfo, sama dengan Peta Rencana. */
-async function manager() {
+async function manager(allowed: (actor: Actor) => boolean = can.manageGap) {
   const actor = await currentActor();
-  if (!can.manageRencana(actor)) throw new Error("Gap Analysis dikelola oleh Admin Operator Diskominfo.");
+  if (!allowed(actor)) throw new Error("Anda tidak memiliki izin untuk tindakan ini di Gap Analysis.");
   return actor;
 }
 
@@ -134,7 +133,7 @@ export async function proposeGapAction(id: string, input: RencanaInput): Promise
   const parsed = rencanaInput.safeParse({ ...input, source: "gap" });
   if (!parsed.success) return { ok: false, error: "Periksa kembali isian kegiatan.", fields: fieldErrors(parsed.error.issues) };
   try {
-    const actor = await manager();
+    const actor = await manager(can.proposeGap);
     await assertGapWritable(actor, id);
     assertPeriodWritable(actor, parsed.data.period);
     const roadmapId = await repo.proposeToRoadmap(id, parsed.data, actor);
@@ -155,7 +154,7 @@ export async function bulkImportGapsAction(input: { period: string; mode: "all" 
   }).refine((v) => v.mode !== "selected" || v.ids.length <= 5000, "Pilih maksimal 5.000 temuan per impor pilihan.").safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   try {
-    const actor = await manager();
+    const actor = await manager(can.proposeGap);
     assertPeriodWritable(actor, parsed.data.period);
     const result = await repo.importGapsToRoadmap(parsed.data.period, [...new Set(parsed.data.ids)], actor, parsed.data.sasaran);
     refresh();
@@ -170,7 +169,7 @@ export async function rejectGapProposalAction(id: string, note: string): Promise
   try {
     arg(idSchema, id);
     arg(noteSchema, note);
-    const actor = await manager();
+    const actor = await manager(can.proposeGap);
     await assertGapWritable(actor, id);
     await repo.rejectGapProposal(id, note.trim(), actor);
     refresh();

@@ -1,6 +1,6 @@
 import { summaryScope } from "@/lib/cms/summary-scope";
 import { randomUUID } from "node:crypto";
-import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
+import { assertImportUpdate, assertRecordTarget, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { PoolClient } from "pg";
 import { linkFormReference } from "@/lib/reference/link-form";
 import type { Actor } from "@/lib/access";
@@ -9,7 +9,7 @@ import { cached, TAGS } from "@/lib/cache";
 import { codeSequence, insertMany } from "@/lib/cms/batch";
 import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
-import { deleteWithAudit } from "@/lib/cms/audit";
+import { deleteWithAudit, lockImportRecords, lockRecord } from "@/lib/cms/audit";
 import { pack, type Packed } from "@/lib/pack";
 import { lockRecordPeriods } from "@/lib/reference/period-lock";
 import type { Probis, ProbisRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
@@ -326,6 +326,7 @@ const columns = (v: ProbisValues) => [v.name, v.description, v.rabL4, v.rabL5, v
 
 async function insert(client: PoolClient, v: ProbisValues, actor: Actor, status: SubmissionStatus, code?: string) {
   const ref = await ids(client, v);
+  assertRecordTarget(actor, ref.opd_id, v.period, "create");
   const finalCode = code || (await nextCode(client, v.rab3));
   const { rows } = await client.query(
     `insert into process_businesses (code, name, description, rab_l4, rab_l5, strategic_goal, iku, iku_target, iku_realization, probis_status,
@@ -345,10 +346,8 @@ export function createProbis(v: ProbisValues, actor: Actor, submit: boolean) {
 export function updateProbis(id: string, v: ProbisValues, actor: Actor, submit: boolean) {
   return tx(async (client) => {
     const ref = await ids(client, v);
-    const { rows } = await client.query("select status::text from process_businesses where id = $1 for update", [id]);
-    const from = rows[0]?.status as SubmissionStatus | undefined;
-    if (!from) throw new Error("Probis tidak ditemukan.");
-    assertStillEditable(actor, from);
+    assertRecordTarget(actor, ref.opd_id, v.period, "edit");
+    const from = await lockRecord(client, "probis", id, actor, "edit");
     const to: SubmissionStatus = submitTarget(from, submit);
     await client.query(
       `update process_businesses set name=$2, description=$3, rab_l4=$4, rab_l5=$5, strategic_goal=$6, iku=$7, iku_target=$8, iku_realization=$9,
@@ -438,6 +437,7 @@ export function deleteProbis(id: string, actor: Actor) {
 /** Ubah status alur verifikasi dan catat riwayatnya. */
 export function transition(id: string, from: SubmissionStatus, to: SubmissionStatus, actor: Actor, note?: string | null) {
   return tx(async (client) => {
+    await lockRecord(client, "probis", id, actor, "review");
     const who = to === "verified" ? "verified_by" : to === "approved" ? "approved_by" : to === "submitted" ? "submitted_by" : null;
     const { rowCount } = await client.query(
       `update process_businesses set status = $3, updated_at = now() ${who ? `, ${who} = $4` : ""} where id = $1 and status::text = $2`,
@@ -483,10 +483,7 @@ export function importRows(rows: (ProbisValues & { code?: string | null })[], ac
   return tx(async (client) => {
     let created = 0, updated = 0, skipped = 0;
     const codes = rows.map((r) => r.code).filter((c): c is string => !!c);
-    const found = codes.length
-      ? (await client.query("select pb.id, pb.code, pb.status::text, pb.opd_id, ap.name as period from process_businesses pb join architecture_periods ap on ap.id = pb.period_id where pb.code = any($1)", [codes])).rows
-      : [];
-    const byKey = new Map(found.map((r) => [`${r.code}|${r.period}`, r as { id: string; code: string; status: SubmissionStatus; opd_id: string | null }]));
+    const byKey = await lockImportRecords(client, "probis", actor, rows);
     const refOf = await idsMany(client, rows);
     const next = codeSequence(client, "process_businesses", codes);
     const prefixOf = (row: ProbisValues) => `GSK-DAB ${row.rab3.slice(4)}.`;
@@ -501,6 +498,7 @@ export function importRows(rows: (ProbisValues & { code?: string | null })[], ac
         continue;
       }
       const ref = refOf(row);
+      assertRecordTarget(actor, ref.opd_id, row.period, existing ? "edit" : "create");
       if (existing) {
         assertImportUpdate(actor, existing);
         const to = importUpdateStatus(existing.status, status);
@@ -530,11 +528,11 @@ export function importRows(rows: (ProbisValues & { code?: string | null })[], ac
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[], period: string | null) {
+export async function existingCodes(codes: string[], period: string | null, opdId: string | null) {
   if (!codes.length) return new Set<string>();
   const { rows } = await db().query(
-    "select pb.code, ap.name as period from process_businesses pb join architecture_periods ap on ap.id = pb.period_id where pb.code = any($1) and ($2::text is null or ap.name = $2)",
-    [codes, period],
+    "select pb.code, ap.name as period from process_businesses pb join architecture_periods ap on ap.id = pb.period_id where pb.code = any($1) and ($2::text is null or ap.name = $2) and ($3::uuid is null or pb.opd_id = $3)",
+    [codes, period, opdId],
   );
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }

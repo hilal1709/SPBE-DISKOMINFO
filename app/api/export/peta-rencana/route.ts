@@ -8,7 +8,7 @@ import { indicatorColumns, rencanaColumns, type Column } from "@/lib/peta-rencan
 /** Ekspor Peta Rencana: sheet kegiatan (format tabel peta rencana + evaluasi & realisasi) dan sheet indikator & target. */
 export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
-  if (!actor || !can.export(actor)) return forbidden();
+  if (!actor || !can.exportRencana(actor)) return forbidden();
   const period = cmsViewPeriod(actor, new URL(request.url).searchParams.get("period"));
   const [all, indicators] = await Promise.all([listRencana(period), listIndicatorsCms(period)]);
   // B17: Operator OPD boleh melihat rencana semua OPD di CMS, tetapi ekspor hanya kegiatan OPD-nya sendiri.

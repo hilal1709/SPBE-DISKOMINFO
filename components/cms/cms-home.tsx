@@ -151,11 +151,11 @@ export function CmsHome({
             ) : (
               <p className="text-sm text-muted-foreground">Tidak ada tindakan yang tertunda.</p>
             )}
-            {can.manageRencana(actor) && (
+            {(can.manageRencana(actor) || can.manageIndicators(actor) || can.viewGap(actor)) && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <QuickLink tone="bg-brand-teal" href="/cms/peta-rencana/baru" icon={Add01Icon} title="Tambah kegiatan rencana" text="Target arsitektur per tahun" />
-                <QuickLink tone="bg-brand-yellow" href="/cms/peta-rencana/indikator" icon={Target02Icon} title="Indikator & target" text="Target sasaran tiap tahun" />
-                <QuickLink tone="bg-brand-orange" href="/cms/gap-analysis" icon={GitCompareIcon} title="Gap analysis" text="Pindai kesenjangan AS-IS & target" />
+                {can.manageRencana(actor) && <QuickLink tone="bg-brand-teal" href="/cms/peta-rencana/baru" icon={Add01Icon} title="Tambah kegiatan rencana" text="Target arsitektur per tahun" />}
+                {can.manageIndicators(actor) && <QuickLink tone="bg-brand-yellow" href="/cms/peta-rencana/indikator" icon={Target02Icon} title="Indikator & target" text="Target sasaran tiap tahun" />}
+                {can.viewGap(actor) && <QuickLink tone="bg-brand-orange" href="/cms/gap-analysis" icon={GitCompareIcon} title="Gap analysis" text="Lihat kesenjangan AS-IS & target" />}
               </div>
             )}
             {can.create(actor) && (

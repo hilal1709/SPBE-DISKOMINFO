@@ -13,7 +13,7 @@ import type { Role } from "@/lib/types";
 
 async function userAdmin() {
   const actor = await currentActor();
-  if (!can.manageUsers(actor)) throw new Error("Hanya Superadmin yang dapat mengelola akun dan hak akses.");
+  if (!can.manageUsers(actor)) throw new Error("Anda tidak memiliki izin mengelola akun pengguna.");
   await assertAdminQuota(actor.id);
   return actor;
 }
@@ -59,7 +59,7 @@ async function guardSuperadmin(actor: { role: Role; perms: readonly string[] }, 
 /** Hak akses & peran kustom hanya diatur Superadmin agar pemegang izin "users" tidak bisa menaikkan izinnya sendiri. */
 async function roleAdmin() {
   const actor = await userAdmin();
-  if (actor.role !== "superadmin") throw new Error("Hanya Superadmin yang dapat mengatur peran dan hak akses.");
+  if (!can.manageAccess(actor)) throw new Error("Hanya Superadmin yang dapat mengatur peran dan hak akses.");
   return actor;
 }
 

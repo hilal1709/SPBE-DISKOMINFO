@@ -5,7 +5,7 @@ import { listMuatan, muatanUsage } from "@/lib/peta-rencana/muatan-repo";
 
 export default async function MuatanPage() {
   const actor = await currentActor();
-  if (!can.manageRencana(actor)) return <NoAccess />;
+  if (!can.manageMuatan(actor)) return <NoAccess />;
   const [list, usage] = await Promise.all([listMuatan(), muatanUsage(cmsViewPeriod(actor))]);
   return <MuatanEditor list={list} usage={usage} />;
 }

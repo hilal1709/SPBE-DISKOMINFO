@@ -5,7 +5,7 @@ import { getDb } from "@/lib/db";
 export type BadgeDomain = "probis" | "layanan" | "data" | "aplikasi" | "infrastruktur" | "keamanan" | "rencana" | "gap";
 export type CmsBadges = Record<BadgeDomain, { submitted: number; verified: number; samples: number }>;
 
-/** Tabel yang dibatasi OPD pengguna; peta rencana & gap analysis dibaca utuh seperti ringkasannya. */
+/** Enam domain dengan antrean verifikasi dan validasi. */
 const scoped: [BadgeDomain, string][] = [
   ["probis", "process_businesses"],
   ["layanan", "services"],
@@ -26,7 +26,7 @@ async function loadBadges(opdId: string | null, period: string | null): Promise<
         `select '${domain}', count(*) filter (where status::text = 'submitted')::int, count(*) filter (where status::text = 'verified')::int, count(*) filter (where is_sample)::int from ${table} ${where}`,
     ),
     `select 'rencana', 0, 0, count(*) filter (where is_sample)::int from roadmap_items where ${inPeriod}`,
-    `select 'gap', 0, 0, count(*) filter (where is_sample)::int from gap_analyses where ${inPeriod}`,
+    `select 'gap', 0, 0, count(*) filter (where is_sample)::int from gap_analyses ${where}`,
   ];
   const { rows } = await pool.query<{ domain: BadgeDomain; submitted: number; verified: number; samples: number }>(
     `select domain, submitted, verified, samples from (${parts.join(" union all ")}) b(domain, submitted, verified, samples)`,

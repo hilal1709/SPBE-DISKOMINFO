@@ -84,7 +84,7 @@ export function OpdManager({ periods, period, rows, history }: { periods: Period
         minWidth={640}
         actions={
           <>
-            <Select value={period.id} onValueChange={(id) => changePeriod(periods.find((p) => p.id === id)!.name)}>
+            <Select disabled={periods.length === 1} value={period.id} onValueChange={(id) => changePeriod(periods.find((p) => p.id === id)!.name)}>
               <SelectTrigger className="w-40" aria-label="Periode">
                 <SelectValue />
               </SelectTrigger>

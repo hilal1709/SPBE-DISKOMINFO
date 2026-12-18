@@ -11,7 +11,7 @@ import { periodName } from "@/lib/security/schemas";
 /** Ekspor matriks kelengkapan proses bisnis (Ada/Belum per domain) untuk satu periode. */
 export async function GET(request: Request) {
   const actor = await currentActor().catch(() => null);
-  if (!actor || !can.export(actor) || !can.viewGap(actor)) return forbidden();
+  if (!actor || !can.exportGap(actor)) return forbidden();
   const params = new URL(request.url).searchParams;
   const asked = params.get("period");
   const period = periodScope(actor) ?? (asked && periodName.safeParse(asked).success ? asked : actor.selectedPeriod ?? (await periodOptions()).active);

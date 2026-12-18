@@ -38,6 +38,7 @@ import { metodeLabel, metodeOptions, targetLabel, targetOptions, type Metode, ty
 import type { LayananInput } from "@/lib/layanan/schema";
 import { type PeriodOptions } from "@/lib/probis/reference";
 import type { LayananRecord } from "@/lib/types";
+import { RecordOpdField } from "@/components/cms/record-opd-field";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
@@ -206,21 +207,14 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
               </Field>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field data-field="opd" data-invalid={!!errors.opd || undefined}>
-                  <FieldLabel htmlFor="opd">Unit pelaksana (Perangkat Daerah)</FieldLabel>
-                  <Select value={values.opd || undefined} onValueChange={(v) => (set("opd", v), resetProcesses())} disabled={!!lockedOpd}>
-                    <SelectTrigger id="opd" className="w-full" aria-invalid={!!errors.opd || undefined}>
-                      <SelectValue placeholder="Pilih Perangkat Daerah" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {opd.list(values.period, values.opd).map((pd) => (
-                        <SelectItem key={pd.code} value={pd.code}>{pd.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {lockedOpd && <FieldDescription>Terkunci sesuai OPD akun Anda.</FieldDescription>}
-                  <FieldError>{errors.opd}</FieldError>
-                </Field>
+                <RecordOpdField
+                  label="Unit pelaksana (Perangkat Daerah)"
+                  value={values.opd}
+                  period={values.period}
+                  locked={!!lockedOpd}
+                  onChange={(v) => (set("opd", v), resetProcesses())}
+                  error={errors.opd}
+                />
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
                   <Select value={values.period} onValueChange={(period) => {

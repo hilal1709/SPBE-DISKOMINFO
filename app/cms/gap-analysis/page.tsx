@@ -16,6 +16,6 @@ export default async function GapPage() {
   const selectedPeriod = periods.active;
   const scope = opdScope(actor);
   const [rows, gaps, lockedOpd] = await Promise.all([chainCoverage(selectedPeriod, scope), listGaps(selectedPeriod, scope), scope ? opdCodeOf(scope) : null]);
-  const canManage = can.manageRencana(actor) && canWritePeriod(actor, selectedPeriod) && (!scope || !!lockedOpd);
-  return <GapDashboard initial={{ period: selectedPeriod, data: pack(rows), gaps }} periods={periods} canExport={can.export(actor)} canManage={canManage} lockedOpd={lockedOpd} />;
+  const canManage = can.manageGap(actor) && canWritePeriod(actor, selectedPeriod) && (!scope || !!lockedOpd);
+  return <GapDashboard initial={{ period: selectedPeriod, data: pack(rows), gaps }} periods={periods} canExport={can.exportGap(actor)} canPropose={canManage && can.proposeGap(actor)} canManage={canManage} lockedOpd={lockedOpd} />;
 }

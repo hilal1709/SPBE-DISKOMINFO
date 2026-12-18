@@ -4,6 +4,6 @@ import { can, currentActor } from "@/lib/access";
 
 export default async function KeamananImportPage() {
   const actor = await currentActor();
-  if (!can.import(actor) && !can.export(actor)) return <NoAccess />;
-  return <KeamananImport canImport={can.import(actor)} canExport={can.export(actor)} />;
+  if (!can.import(actor) && !can.exportKeamanan(actor)) return <NoAccess />;
+  return <KeamananImport canImport={can.import(actor)} canExport={can.exportKeamanan(actor)} />;
 }

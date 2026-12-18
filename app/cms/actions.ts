@@ -7,6 +7,7 @@ import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import { suggestProbis as suggest, type ProbisSuggestion } from "@/lib/ai/probis-suggest";
 import { assertPeriodIdWritable, assertPeriodReadable, assertPeriodWritable, can, currentActor, opdScope, periodScope, type Actor } from "@/lib/access";
+import { actorForSave } from "@/lib/cms/record-page";
 import * as periods from "@/lib/probis/periods";
 import { readUpload, validateRows, type ImportResult, type ImportRow } from "@/lib/probis/import";
 import * as repo from "@/lib/probis/repo";
@@ -38,14 +39,6 @@ import type { SubmissionStatus } from "@/lib/types";
 
 export type { ActionResult } from "@/lib/cms/result";
 
-/** Operator hanya boleh menyimpan untuk OPD-nya sendiri. */
-async function assertOpd(opdCode: string) {
-  const actor = await currentActor();
-  const locked = can.lockedOpd(actor);
-  if (locked && (await repo.opdIdOf(opdCode)) !== locked) throw new Error("Anda hanya dapat mengisi probis untuk OPD Anda.");
-  return actor;
-}
-
 /** Indeks RAB untuk periode tertentu (versi RAB milik periode itu). */
 async function rabFor() {
   return rabRepo.rabResolver(await rabRepo.loadRabSet());
@@ -59,12 +52,12 @@ export async function saveProbis(input: ProbisInput, options: { id?: string; sub
     return { ok: false, error: "Periksa kembali isian yang ditandai.", fields };
   }
   try {
-    const actor = await assertOpd(parsed.data.opd);
+    const actor = await actorForSave(parsed.data.opd, options.id);
     assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getProbis(options.id);
-      if (!current) throw new Error("Probis tidak ditemukan.");
+      if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
       await assertOpdBerlaku(parsed.data.opd, parsed.data.period, current.opdCode);
       if (!can.edit(actor, current)) throw new Error("Probis ini tidak dapat diubah pada status sekarang.");
       id = await repo.updateProbis(options.id, parsed.data, actor, options.submit);
@@ -85,7 +78,7 @@ export async function deleteProbis(id: string): Promise<ActionResult> {
     arg(idSchema, id);
     const actor = await currentActor();
     const current = await repo.getProbis(id);
-    if (!current) throw new Error("Probis tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
     if (!can.edit(actor, current)) throw new Error("Hanya draf atau probis yang dikembalikan yang dapat dihapus.");
     if (current.status === "approved") throw new Error("Record yang tayang harus ditarik dari portal dulu sebelum dihapus.");
     await repo.deleteProbis(id, actor);
@@ -105,7 +98,7 @@ export async function reviewProbis(id: string, decision: Decision, note?: string
     ({ id, decision, note } = arg(reviewArgs, { id, decision, note }));
     const actor = await currentActor();
     const current = await repo.getProbis(id);
-    if (!current) throw new Error("Probis tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Probis tidak ditemukan.");
     const from = current.status;
     const { to, note: text } = await decide({ actor, domain: "probis", noun: "Probis", record: current, decision, note });
     await repo.transition(id, from, to, actor, text);
@@ -195,7 +188,7 @@ export async function previewImport(form: FormData): Promise<ActionResult<Import
     const locked = can.lockedOpd(actor);
     const [lockedOpd, existing, options, resolve] = await Promise.all([
       locked ? repo.opdCodeOf(locked) : null,
-      repo.existingCodes(upload.rows.map((r) => r.code).filter((c): c is string => !!c), periodScope(actor)),
+      repo.existingCodes(upload.rows.map((r) => r.code).filter((c): c is string => !!c), periodScope(actor), locked),
       periods.cmsPeriodOptions(actor),
       rabFor(),
     ]);
@@ -216,7 +209,7 @@ export async function commitImport(rows: ImportRow[], options: { status: "draft"
     const locked = can.lockedOpd(actor);
     const [lockedOpd, existing, periodList, resolve] = await Promise.all([
       locked ? repo.opdCodeOf(locked) : null,
-      repo.existingCodes(rows.map((r) => r.code).filter((c): c is string => !!c), periodScope(actor)),
+      repo.existingCodes(rows.map((r) => r.code).filter((c): c is string => !!c), periodScope(actor), locked),
       periods.cmsPeriodOptions(actor),
       rabFor(),
     ]);
@@ -300,6 +293,13 @@ export async function deletePeriod(id: string): Promise<ActionResult> {
 
 /* ---------- Perangkat Daerah per periode ---------- */
 
+async function opdAdmin(periodId: string) {
+  const actor = await currentActor();
+  if (!can.manageOpd(actor)) throw new Error("Anda tidak memiliki izin mengelola Perangkat Daerah.");
+  await assertPeriodIdWritable(actor, periodId);
+  return actor;
+}
+
 const opdNameSchema = z.string().trim().min(3, "Nama Perangkat Daerah minimal 3 huruf.").max(160, "Nama terlalu panjang.");
 const opdCodeSchema = z.string().trim().regex(/^[A-Z0-9]{2,20}$/, "Kode 2–20 huruf kapital/angka.");
 
@@ -307,8 +307,7 @@ export async function saveOpdPeriod(periodId: string, opdId: string, name: strin
   try {
     arg(idSchema, periodId);
     arg(idSchema, opdId);
-    const actor = await periodAdmin();
-    await assertPeriodIdWritable(actor, periodId);
+    const actor = await opdAdmin(periodId);
     await opdRepo.saveOpdPeriod(periodId, opdId, arg(opdNameSchema, name), arg(z.boolean(), active), actor);
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -320,8 +319,7 @@ export async function saveOpdPeriod(periodId: string, opdId: string, name: strin
 export async function createOpd(periodId: string, code: string, name: string): Promise<ActionResult> {
   try {
     arg(idSchema, periodId);
-    const actor = await periodAdmin();
-    await assertPeriodIdWritable(actor, periodId);
+    const actor = await opdAdmin(periodId);
     await opdRepo.createOpd(periodId, arg(opdCodeSchema, code), arg(opdNameSchema, name), actor);
     refresh({ reference: true });
     return { ok: true, data: undefined };
@@ -335,8 +333,7 @@ export async function removeOpdPeriod(periodId: string, opdId: string): Promise<
   try {
     arg(idSchema, periodId);
     arg(idSchema, opdId);
-    const actor = await periodAdmin();
-    await assertPeriodIdWritable(actor, periodId);
+    const actor = await opdAdmin(periodId);
     const data = await opdRepo.removeOpdPeriod(periodId, opdId, actor);
     refresh({ reference: true });
     return { ok: true, data };
@@ -351,8 +348,7 @@ export async function mergeOpdPeriod(periodId: string, sourceId: string, targetI
     arg(idSchema, periodId);
     arg(idSchema, sourceId);
     arg(idSchema, targetId);
-    const actor = await periodAdmin();
-    await assertPeriodIdWritable(actor, periodId);
+    const actor = await opdAdmin(periodId);
     const data = await opdRepo.mergeOpdPeriod(periodId, sourceId, targetId, actor);
     refresh({ reference: true });
     return { ok: true, data };

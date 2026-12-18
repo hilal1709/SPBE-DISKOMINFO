@@ -95,7 +95,7 @@ export function KeamananList({ rows, actor, periods }: { rows: KeamananRecord[];
         minWidth={820}
         actions={
           <>
-            {can.export(actor) && (
+            {can.exportKeamanan(actor) && (
               <Button asChild variant="outline">
                 <a href={`/api/export/keamanan?period=${encodeURIComponent(period)}`}>
                   <Icon icon={Download04Icon} size={16} />

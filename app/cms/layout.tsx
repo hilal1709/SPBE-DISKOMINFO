@@ -34,7 +34,8 @@ async function CmsFrame({ children }: { children: React.ReactNode }) {
   ]);
   const n = (domain: keyof NonNullable<typeof badges>) => badges?.[domain] ?? { submitted: undefined, verified: undefined, samples: 0 };
   const [probis, layanan, data, aplikasi, infrastruktur, keamanan, rencana, gaps] = (["probis", "layanan", "data", "aplikasi", "infrastruktur", "keamanan", "rencana", "gap"] as const).map(n);
-  const samples = probis.samples + layanan.samples + data.samples + aplikasi.samples + infrastruktur.samples + keamanan.samples + rencana.samples + gaps.samples;
+  const gapSamples = can.viewGap(actor) ? gaps.samples : 0;
+  const samples = probis.samples + layanan.samples + data.samples + aplikasi.samples + infrastruktur.samples + keamanan.samples + rencana.samples + gapSamples;
   const user: CmsUser = {
     name: actor.name,
     period,
@@ -62,7 +63,7 @@ async function CmsFrame({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <CmsShell user={user} notice={samples && can.managePeriods(actor) ? <SampleBanner count={samples} probis={probis.samples} layanan={layanan.samples} data={data.samples} aplikasi={aplikasi.samples} infrastruktur={infrastruktur.samples} keamanan={keamanan.samples} rencana={rencana.samples} gap={gaps.samples} canClear={actor.role === "superadmin"} /> : null}>
+    <CmsShell user={user} notice={samples && can.managePeriods(actor) ? <SampleBanner count={samples} probis={probis.samples} layanan={layanan.samples} data={data.samples} aplikasi={aplikasi.samples} infrastruktur={infrastruktur.samples} keamanan={keamanan.samples} rencana={rencana.samples} gap={gapSamples} canClear={actor.role === "superadmin"} /> : null}>
       <AiModeProvider gemini={!!process.env.GEMINI_API_KEY}>
         <OpdScope period={period}><MuatanScope>{children}</MuatanScope></OpdScope>
       </AiModeProvider>

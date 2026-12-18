@@ -9,7 +9,7 @@ import { listUsers } from "@/lib/pengguna/repo";
 
 export default async function AccessPage() {
   const actor = await currentActor();
-  if (!can.manageUsers(actor)) return <NoAccess title="Halaman ini untuk Superadmin" />;
+  if (!can.manageAccess(actor)) return <NoAccess title="Halaman ini untuk Superadmin" />;
   if (!getDb())
     return (
       <Card>
@@ -18,6 +18,6 @@ export default async function AccessPage() {
     );
   const [grants, users] = await Promise.all([listGrants(), listUsers()]);
   const counts: Record<string, number> = {};
-  for (const u of users) if (u.active) counts[u.role] = (counts[u.role] ?? 0) + 1;
+  for (const u of users) counts[u.role] = (counts[u.role] ?? 0) + 1;
   return <AccessMatrix grants={grants} users={counts} />;
 }

@@ -51,7 +51,7 @@ const priorityOptions = priorityKeys.map((value) => ({ value, label: priorityCon
  * Gap Analysis: tiap proses bisnis tervalidasi diperiksa apakah sudah punya layanan, data, aplikasi, infrastruktur,
  * dan keamanan tervalidasi (langsung atau lewat rantai). Domain yang belum ada adalah kesenjangannya.
  */
-export function GapDashboard({ initial, periods, canExport, canManage, lockedOpd }: { initial: { period: string; data: Packed<ChainRow>; gaps: GapRecord[] }; periods: PeriodOptions; canExport: boolean; canManage: boolean; lockedOpd: string | null }) {
+export function GapDashboard({ initial, periods, canExport, canManage, canPropose, lockedOpd }: { initial: { period: string; data: Packed<ChainRow>; gaps: GapRecord[] }; periods: PeriodOptions; canExport: boolean; canManage: boolean; canPropose: boolean; lockedOpd: string | null }) {
   const opd = useOpd();
   const router = useRouter();
   const [period, setPeriod] = useState(initial.period);
@@ -289,7 +289,7 @@ export function GapDashboard({ initial, periods, canExport, canManage, lockedOpd
             pageSize={10}
             minWidth={850}
             onRowClick={setSelectedGap}
-            actions={canManage ? (matched) => {
+            actions={canPropose ? (matched) => {
               const eligible = matched.filter((g) => !importBlocker(g, activeOpds));
               const picked = eligible.filter((g) => checkedIds.has(g.id));
               return <div className="flex flex-wrap items-center gap-2">
@@ -298,7 +298,7 @@ export function GapDashboard({ initial, periods, canExport, canManage, lockedOpd
               </div>;
             } : <span className="text-xs text-muted-foreground">Hanya baca untuk akun dan periode ini.</span>}
             columns={[
-              ...(canManage ? [{ header: "Pilih", className: "w-12", cell: (g: GapRecord) => {
+              ...(canPropose ? [{ header: "Pilih", className: "w-12", cell: (g: GapRecord) => {
                 const blocker = importBlocker(g, activeOpds);
                 return <span className="inline-flex p-1" onClick={(e) => e.stopPropagation()} title={blocker ?? undefined}>
                   <Checkbox aria-label={`Pilih ${g.code} untuk impor${blocker ? ", " + blocker : ""}`} disabled={!!blocker}
@@ -308,7 +308,7 @@ export function GapDashboard({ initial, periods, canExport, canManage, lockedOpd
               } }] : []),
               { header: "Temuan", sortValue: (g) => g.subjectName, cell: (g) => {
                 const status = findingProbisStatus(g, statusByCode);
-                const blocker = canManage && g.status === "terbuka" && importBlocker(g, activeOpds);
+                const blocker = canPropose && g.status === "terbuka" && importBlocker(g, activeOpds);
                 return <span className="grid gap-1">
                   <span><b>{g.subjectName}</b>{!g.rule && <Badge variant="info" className="ml-2">Manual</Badge>}{g.isSample && <Badge variant="muted" className="ml-2">Data contoh</Badge>}</span>
                   <span className="text-xs text-muted-foreground">{g.code} · {g.opdName ?? "Lintas OPD"}{status && ` · Probis ${statusLabel[status]}`}</span>
@@ -350,8 +350,8 @@ export function GapDashboard({ initial, periods, canExport, canManage, lockedOpd
         {selectedGap.rule && <DetailSection title="Dasar prioritas">{priorityBasis[selectedGap.rule as GapRule](selectedGap.priority)}</DetailSection>}
         <DetailSection title="Status gap">{gapStatusConfig[selectedGap.status].label}{selectedGap.note ? ` · ${selectedGap.note}` : ""}</DetailSection>
         {selectedGap.roadmapCode && <DetailSection title="Peta Rencana">{selectedGap.roadmapCode} · {selectedGap.roadmapStatus}</DetailSection>}
-        {canManage && selectedGap.status === "terbuka" && <Button asChild><Link href={`/cms/peta-rencana/baru?gap=${encodeURIComponent(selectedGap.id)}`}>Jadikan usulan Peta Rencana</Link></Button>}
-        {canManage && selectedGap.status === "diusulkan" && selectedGap.roadmapId && <div className="flex flex-wrap gap-2">
+        {canPropose && selectedGap.status === "terbuka" && <Button asChild><Link href={`/cms/peta-rencana/baru?gap=${encodeURIComponent(selectedGap.id)}`}>Jadikan usulan Peta Rencana</Link></Button>}
+        {canPropose && selectedGap.status === "diusulkan" && selectedGap.roadmapId && <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline"><Link href={`/cms/peta-rencana/${selectedGap.roadmapId}`}>Ubah atau jadwalkan ulang</Link></Button>
           <Button variant="destructive" onClick={() => { setRejectNote(""); setRejectOpen(true); }}>Tolak usulan</Button>
         </div>}

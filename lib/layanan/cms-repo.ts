@@ -1,11 +1,11 @@
 import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
 import { linkFormReference } from "@/lib/reference/link-form";
-import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
+import { assertImportUpdate, assertRecordTarget, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
-import { deleteWithAudit } from "@/lib/cms/audit";
+import { deleteWithAudit, lockImportRecords, lockRecord } from "@/lib/cms/audit";
 import type { LayananRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
 import type { LayananValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
@@ -221,6 +221,7 @@ const columns = (v: LayananValues) => [v.name, v.tujuan, v.fungsi, v.unit, v.tar
 
 async function insert(client: PoolClient, v: LayananValues, actor: Actor, status: SubmissionStatus, code?: string, batch?: ImportBatch) {
   const ref = await ids(client, v, batch);
+  assertRecordTarget(actor, ref.opd_id, v.period, "create");
   const finalCode = code || (await nextCode(client, v.ral3, batch));
   const { rows } = await client.query(
     `insert into services (code, name, purpose, function_name, unit, target, method, ral_l4, ral_l5, benefit, economic_potential, risk, mitigation, kl,
@@ -246,10 +247,8 @@ export function createLayanan(v: LayananValues, actor: Actor, submit: boolean) {
 export function updateLayanan(id: string, v: LayananValues, actor: Actor, submit: boolean) {
   return tx(async (client) => {
     const ref = await ids(client, v);
-    const { rows } = await client.query("select status::text from services where id = $1 for update", [id]);
-    const from = rows[0]?.status as SubmissionStatus | undefined;
-    if (!from) throw new Error("Layanan tidak ditemukan.");
-    assertStillEditable(actor, from);
+    assertRecordTarget(actor, ref.opd_id, v.period, "edit");
+    const from = await lockRecord(client, "layanan", id, actor, "edit");
     const to: SubmissionStatus = submitTarget(from, submit);
     await client.query(
       `${UPDATE}, status = $19::text::submission_status, submitted_by = case when $19::text = 'submitted' then $20::uuid else submitted_by end where id = $1`,
@@ -270,6 +269,7 @@ export function deleteLayanan(id: string, actor: Actor) {
 /** Ubah status alur verifikasi dan catat riwayatnya (kunci optimis pada status asal). */
 export function transition(id: string, from: SubmissionStatus, to: SubmissionStatus, actor: Actor, note?: string | null) {
   return tx(async (client) => {
+    await lockRecord(client, "layanan", id, actor, "review");
     const who = to === "verified" ? "verified_by = $4" : to === "approved" ? "approved_by = $4, approved_at = now()" : to === "submitted" ? "submitted_by = $4" : null;
     const { rowCount } = await client.query(
       `update services set status = $3, updated_at = now() ${who ? `, ${who}` : ""} where id = $1 and status::text = $2`,
@@ -290,10 +290,7 @@ export function importRows(rows: (LayananValues & { code?: string | null })[], a
       skipped = 0;
     // Satu query untuk semua ID yang sudah ada (bukan per baris).
     const codes = rows.map((r) => r.code).filter((c): c is string => !!c);
-    const found = codes.length
-      ? (await client.query("select s.id, s.status::text, s.opd_id, s.code, ap.name as period from services s join architecture_periods ap on ap.id = s.period_id where s.code = any($1)", [codes])).rows
-      : [];
-    const byKey = new Map(found.map((r) => [`${r.code}|${r.period}`, r as { id: string; code: string; status: SubmissionStatus; opd_id: string | null }]));
+    const byKey = await lockImportRecords(client, "layanan", actor, rows);
     const batch = importBatch(client, "services", codes);
     for (const row of rows) {
       const existing = row.code ? byKey.get(`${row.code}|${row.period}`) : undefined;
@@ -305,6 +302,7 @@ export function importRows(rows: (LayananValues & { code?: string | null })[], a
         assertImportUpdate(actor, existing);
         const to = importUpdateStatus(existing.status, status);
         const ref = await ids(client, row, batch);
+        assertRecordTarget(actor, ref.opd_id, row.period, "edit");
         await client.query(`${UPDATE}, status = $19::text::submission_status, submitted_by = case when $19::text = 'submitted' then $20::uuid else submitted_by end where id = $1`, [existing.id, ...columns(row), ref.opd_id, ref.period_id, ref.ral_id, ref.rab_id, to, actor.id]);
         await linkDeep(client, existing.id, batch);
         await linkProbis(client, existing.id, ref.probis);
@@ -321,9 +319,9 @@ export function importRows(rows: (LayananValues & { code?: string | null })[], a
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[], period: string | null) {
+export async function existingCodes(codes: string[], period: string | null, opdId: string | null) {
   if (!codes.length) return new Set<string>();
-  const { rows } = await db().query("select s.code, ap.name as period from services s join architecture_periods ap on ap.id = s.period_id where s.code = any($1) and ($2::text is null or ap.name = $2)", [codes, period]);
+  const { rows } = await db().query("select s.code, ap.name as period from services s join architecture_periods ap on ap.id = s.period_id where s.code = any($1) and ($2::text is null or ap.name = $2) and ($3::uuid is null or s.opd_id = $3)", [codes, period, opdId]);
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }
 

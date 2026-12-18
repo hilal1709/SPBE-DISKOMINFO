@@ -27,7 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -37,6 +37,7 @@ import { jenisLabel, jenisOptions, sifatLabel, sifatOptions, validitasOptions, t
 import type { DataInput } from "@/lib/data/schema";
 import { type PeriodOptions } from "@/lib/probis/reference";
 import type { DataRecord } from "@/lib/types";
+import { RecordOpdField } from "@/components/cms/record-opd-field";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
@@ -199,21 +200,14 @@ export function DataForm({ record, lockedOpd, periods: { periods, active } }: { 
               </Field>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field data-field="opd" data-invalid={!!errors.opd || undefined}>
-                  <FieldLabel htmlFor="opd">Penanggung jawab / wali data</FieldLabel>
-                  <Select value={values.opd} onValueChange={(v) => (set("opd", v), resetDeps())} disabled={!!lockedOpd}>
-                    <SelectTrigger id="opd" className="w-full" aria-invalid={!!errors.opd || undefined}>
-                      <SelectValue placeholder="Pilih Perangkat Daerah" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {opd.list(values.period, values.opd).map((pd) => (
-                        <SelectItem key={pd.code} value={pd.code}>{pd.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {lockedOpd && <FieldDescription>Terkunci sesuai OPD akun Anda.</FieldDescription>}
-                  <FieldError>{errors.opd}</FieldError>
-                </Field>
+                <RecordOpdField
+                  label="Penanggung jawab / wali data"
+                  value={values.opd}
+                  period={values.period}
+                  locked={!!lockedOpd}
+                  onChange={(v) => (set("opd", v), resetDeps())}
+                  error={errors.opd}
+                />
                 <Field>
                   <FieldLabel htmlFor="period">Periode arsitektur</FieldLabel>
                   <Select value={values.period} onValueChange={(v) => (classification.changePeriod(v), setResponse(null), resetDeps())}>

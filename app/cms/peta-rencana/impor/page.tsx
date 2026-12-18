@@ -4,6 +4,6 @@ import { can, currentActor } from "@/lib/access";
 
 export default async function RencanaImportPage() {
   const actor = await currentActor();
-  if (!can.manageRencana(actor)) return <NoAccess />;
-  return <RencanaImport canImport canExport={can.export(actor)} />;
+  if (!can.importRencana(actor) && !can.exportRencana(actor)) return <NoAccess />;
+  return <RencanaImport canImport={can.importRencana(actor)} canExport={can.exportRencana(actor)} />;
 }

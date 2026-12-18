@@ -1,7 +1,7 @@
 import { usedCodesSql } from "@/lib/cms/codes";
 import type { PoolClient } from "pg";
 import type { Actor } from "@/lib/access";
-import { can } from "@/lib/permissions";
+import { assertPeriodWritable, can } from "@/lib/permissions";
 import { getDb } from "@/lib/db";
 import { insertRencana, insertRencanaMany } from "@/lib/peta-rencana/cms-repo";
 import { muatanConfig, type DefaultMuatan } from "@/lib/peta-rencana/muatan";
@@ -87,11 +87,12 @@ export async function getGap(id: string) {
 }
 
 /** Ringkasan sesuai cakupan periode (beranda CMS & peringatan di Peta Rencana). */
-async function loadGapSummary(period: string | null) {
+async function loadGapSummary(period: string | null, opdId: string | null) {
   const { rows } = await db().query(
     `select g.status, count(*)::int as n, count(*) filter (where g.priority = 'tinggi')::int as high, count(*) filter (where g.is_sample)::int as samples
-     from gap_analyses g join architecture_periods ap on ap.id = g.period_id where ($1::text is null or ap.name = $1) group by 1`,
-    [period],
+     from gap_analyses g join architecture_periods ap on ap.id = g.period_id where ($1::text is null or ap.name = $1)
+       and ($2::uuid is null or g.opd_id = $2) group by 1`,
+    [period, opdId],
   );
   const by = Object.fromEntries(rows.map((r) => [r.status, r])) as Partial<Record<GapStatus, { n: number; high: number }>>;
   return { counts: Object.fromEntries(rows.map((r) => [r.status, r.n])) as Partial<Record<GapStatus, number>>, openHigh: by.terbuka?.high ?? 0, samples: rows.reduce((total, row) => total + row.samples, 0) };
@@ -213,12 +214,15 @@ export async function setGapStatus(id: string, status: "terbuka" | "diabaikan", 
 export function rejectGapProposal(id: string, note: string, actor: Actor) {
   return tx(async (client) => {
     const { rows } = await client.query(
-      `select g.status, g.roadmap_item_id, r.code as roadmap_code, r.name as roadmap_name, r.opd_id, r.period_id
-       from gap_analyses g left join roadmap_items r on r.id=g.roadmap_item_id where g.id=$1 for update of g`,
+      `select g.status, g.roadmap_item_id, r.code as roadmap_code, r.name as roadmap_name, r.opd_id, r.period_id, ap.name as period
+       from gap_analyses g left join roadmap_items r on r.id=g.roadmap_item_id
+       left join architecture_periods ap on ap.id=r.period_id where g.id=$1 for update of g`,
       [id],
     );
     if (rows[0]?.status !== "diusulkan") throw new Error("Temuan ini bukan usulan Peta Rencana yang masih menunggu keputusan.");
     if (rows[0].roadmap_item_id) {
+      if (!can.read(actor, rows[0].opd_id, rows[0].period)) throw new Error("Kegiatan di luar cakupan akun Anda.");
+      assertPeriodWritable(actor, rows[0].period);
       await client.query(
         `update roadmap_items set status='batal', evaluation_note=concat_ws(E'\\n', nullif(evaluation_note, ''), $2), updated_by=$3, updated_at=now()
          where id=$1 and status in ('direncanakan', 'berjalan', 'ditunda')`,

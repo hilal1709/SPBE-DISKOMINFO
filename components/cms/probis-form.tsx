@@ -30,6 +30,7 @@ import { rabFields } from "@/lib/reference/selection";
 import { sasaranStrategis, statusOptions, type PeriodOptions } from "@/lib/probis/reference";
 import type { ProbisInput } from "@/lib/probis/schema";
 import type { ProbisRecord } from "@/lib/types";
+import { RecordOpdField } from "@/components/cms/record-opd-field";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
@@ -159,21 +160,14 @@ export function ProbisForm({ record, lockedOpd, periods: { periods, active } }: 
           </CardHeader>
           <CardContent>
             <FieldGroup>
-              <Field data-field="opd" data-invalid={!!errors.opd || undefined}>
-                <FieldLabel htmlFor="opd">Unit kerja (Perangkat Daerah)</FieldLabel>
-                <Select value={values.opd || undefined} onValueChange={(v) => set("opd", v)} disabled={!!lockedOpd}>
-                  <SelectTrigger id="opd" className="w-full" aria-invalid={!!errors.opd || undefined}>
-                    <SelectValue placeholder="Pilih Perangkat Daerah" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {opd.list(values.period, values.opd).map((pd) => (
-                      <SelectItem key={pd.code} value={pd.code}>{pd.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {lockedOpd && <FieldDescription>Terkunci sesuai OPD akun Anda.</FieldDescription>}
-                <FieldError>{errors.opd}</FieldError>
-              </Field>
+              <RecordOpdField
+                label="Unit kerja (Perangkat Daerah)"
+                value={values.opd}
+                period={values.period}
+                locked={!!lockedOpd}
+                onChange={(v) => set("opd", v)}
+                error={errors.opd}
+              />
 
               <Field data-field="name" data-invalid={!!errors.name || undefined} className="rounded-lg">
                 <FieldLabel htmlFor="name">Nama bisnis/urusan</FieldLabel>

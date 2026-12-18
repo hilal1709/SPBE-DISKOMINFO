@@ -66,7 +66,7 @@ export function updateDomainRelationship(actor: Actor, recordDomain: Domain, rec
       [recordId],
     );
     const source = rows[0];
-    if (!source) throw new Error("Record tidak ditemukan.");
+    if (!source || !can.read(actor, source.opd_id, source.period)) throw new Error("Record tidak ditemukan.");
     if (!can.edit(actor, { status: source.status, opdId: source.opd_id, period: source.period })) {
       throw new Error("Anda tidak memiliki akses untuk mengubah hubungan record ini.");
     }
@@ -74,10 +74,11 @@ export function updateDomainRelationship(actor: Actor, recordDomain: Domain, rec
     if (recordDomain === "infrastruktur" && key === "infrastruktur" && ids.includes(recordId)) {
       throw new Error("Komponen infrastruktur tidak dapat dihubungkan ke dirinya sendiri.");
     }
-    const opd = can.lockedOpd(actor) || null;
+    const opd = can.lockedOpd(actor);
     if (ids.length) {
       const found = await client.query(
-        `select id from ${tables[link.domain]} where id = any($1::uuid[]) and period_id = $2 and status = 'approved' and ($3::uuid is null or opd_id = $3)`,
+        `select id from ${tables[link.domain]} where id = any($1::uuid[]) and period_id = $2 and status = 'approved'
+           and ($3::uuid is null or opd_id = $3) order by id for share`,
         [ids, source.period_id, opd],
       );
       if (found.rowCount !== ids.length) throw new Error("Sebagian record tujuan tidak tersedia, tidak tervalidasi, di luar cakupan OPD, atau berbeda periode.");

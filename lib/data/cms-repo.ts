@@ -1,11 +1,11 @@
 import { summaryScope } from "@/lib/cms/summary-scope";
 import type { PoolClient } from "pg";
 import { linkFormReference } from "@/lib/reference/link-form";
-import { assertImportUpdate, assertStillEditable, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
+import { assertImportUpdate, assertRecordTarget, importStatus, importUpdateStatus, submitTarget } from "@/lib/cms/guards";
 import type { Actor } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { usedCodesSql } from "@/lib/cms/codes";
-import { deleteWithAudit } from "@/lib/cms/audit";
+import { deleteWithAudit, lockImportRecords, lockRecord } from "@/lib/cms/audit";
 import type { DataRecord, ProbisReview, SubmissionStatus } from "@/lib/types";
 import type { DataValues } from "./schema";
 import { cached, TAGS } from "@/lib/cache";
@@ -264,6 +264,7 @@ const columns = (v: DataValues, ref: { producer_opd_id: string | null }) => [
 
 async function insert(client: PoolClient, v: DataValues, actor: Actor, status: SubmissionStatus, code?: string, batch?: ImportBatch) {
   const ref = await ids(client, v, batch);
+  assertRecordTarget(actor, ref.opd_id, v.period, "create");
   const finalCode = code || (await nextCode(client, v.rad, batch));
   const { rows } = await client.query(
     `insert into datasets (code, name, description, purpose, producer, output_info, input_info, sifat, jenis, validitas, interoperable, rad_l4, rad_l5, security,
@@ -289,10 +290,8 @@ export function createData(v: DataValues, actor: Actor, submit: boolean) {
 export function updateData(id: string, v: DataValues, actor: Actor, submit: boolean) {
   return tx(async (client) => {
     const ref = await ids(client, v);
-    const { rows } = await client.query("select status::text from datasets where id = $1 for update", [id]);
-    const from = rows[0]?.status as SubmissionStatus | undefined;
-    if (!from) throw new Error("Data tidak ditemukan.");
-    assertStillEditable(actor, from);
+    assertRecordTarget(actor, ref.opd_id, v.period, "edit");
+    const from = await lockRecord(client, "data", id, actor, "edit");
     const to: SubmissionStatus = submitTarget(from, submit);
     await client.query(
       `${UPDATE}, status = $19::text::submission_status, submitted_by = case when $19::text = 'submitted' then $20::uuid else submitted_by end where id = $1`,
@@ -313,6 +312,7 @@ export function deleteData(id: string, actor: Actor) {
 /** Ubah status alur verifikasi dan catat riwayatnya (kunci optimis pada status asal). */
 export function transition(id: string, from: SubmissionStatus, to: SubmissionStatus, actor: Actor, note?: string | null) {
   return tx(async (client) => {
+    await lockRecord(client, "data", id, actor, "review");
     const who = to === "verified" ? "verified_by = $4" : to === "approved" ? "approved_by = $4, approved_at = now()" : to === "submitted" ? "submitted_by = $4" : null;
     const { rowCount } = await client.query(
       `update datasets set status = $3, updated_at = now() ${who ? `, ${who}` : ""} where id = $1 and status::text = $2`,
@@ -331,10 +331,7 @@ export function importRows(rows: (DataValues & { code?: string | null })[], acto
       updated = 0,
       skipped = 0;
     const codes = rows.map((r) => r.code).filter((c): c is string => !!c);
-    const found = codes.length
-      ? (await client.query("select d.id, d.status::text, d.opd_id, d.code, ap.name as period from datasets d join architecture_periods ap on ap.id = d.period_id where d.code = any($1)", [codes])).rows
-      : [];
-    const byKey = new Map(found.map((r) => [`${r.code}|${r.period}`, r as { id: string; code: string; status: SubmissionStatus; opd_id: string | null }]));
+    const byKey = await lockImportRecords(client, "data", actor, rows);
     const batch = importBatch(client, "datasets", codes);
     for (const row of rows) {
       const existing = row.code ? byKey.get(`${row.code}|${row.period}`) : undefined;
@@ -346,6 +343,7 @@ export function importRows(rows: (DataValues & { code?: string | null })[], acto
         assertImportUpdate(actor, existing);
         const to = importUpdateStatus(existing.status, status);
         const ref = await ids(client, row, batch);
+        assertRecordTarget(actor, ref.opd_id, row.period, "edit");
         await client.query(`${UPDATE}, status = $19::text::submission_status, submitted_by = case when $19::text = 'submitted' then $20::uuid else submitted_by end where id = $1`, [existing.id, ...columns(row, ref), ref.opd_id, ref.producer_opd_id, ref.period_id, ref.rad_id, to, actor.id]);
         await linkDeep(client, existing.id, batch);
         await linkDependencies(client, existing.id, ref.probis, ref.layanan);
@@ -362,9 +360,9 @@ export function importRows(rows: (DataValues & { code?: string | null })[], acto
 }
 
 /** Pasangan "ID|periode" yang sudah ada (untuk pratinjau impor; ID unik per periode). */
-export async function existingCodes(codes: string[], period: string | null) {
+export async function existingCodes(codes: string[], period: string | null, opdId: string | null) {
   if (!codes.length) return new Set<string>();
-  const { rows } = await db().query("select d.code, ap.name as period from datasets d join architecture_periods ap on ap.id = d.period_id where d.code = any($1) and ($2::text is null or ap.name = $2)", [codes, period]);
+  const { rows } = await db().query("select d.code, ap.name as period from datasets d join architecture_periods ap on ap.id = d.period_id where d.code = any($1) and ($2::text is null or ap.name = $2) and ($3::uuid is null or d.opd_id = $3)", [codes, period, opdId]);
   return new Set(rows.map((r) => `${r.code}|${r.period}`));
 }
 

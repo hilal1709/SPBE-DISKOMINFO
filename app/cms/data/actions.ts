@@ -4,6 +4,7 @@ import { assertUploadFile } from "@/lib/security/upload";
 import { arg, idSchema, importOptions, importRows, isValid, opdCode, periodName, reviewArgs, saveOptions } from "@/lib/security/schemas";
 import { suggestData as suggest, type DataSuggestion } from "@/lib/ai/data-suggest";
 import { assertPeriodReadable, assertPeriodWritable, can, currentActor, periodScope } from "@/lib/access";
+import { actorForSave } from "@/lib/cms/record-page";
 import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import { assertAiInput, assertAiQuota, assertImportQuota } from "@/lib/security/rate-limit";
 import { securityRefs } from "@/lib/keamanan/cms-repo";
@@ -26,14 +27,6 @@ async function radFor() {
   return refResolver(await rad.loadSet());
 }
 
-/** Operator hanya boleh menyimpan untuk OPD-nya sendiri. */
-async function assertOpd(opdCode: string) {
-  const actor = await currentActor();
-  const locked = can.lockedOpd(actor);
-  if (locked && (await opdIdOf(opdCode)) !== locked) throw new Error("Anda hanya dapat mengisi data untuk OPD Anda.");
-  return actor;
-}
-
 export async function saveData(input: DataInput, options: { id?: string; submit: boolean }): Promise<ActionResult<{ id: string }>> {
   if (!isValid(saveOptions, options)) return { ok: false, error: "Data tidak valid." };
   const parsed = makeDataInput((await radFor())(input.period), { referencesOnly: true }).safeParse(input);
@@ -42,12 +35,12 @@ export async function saveData(input: DataInput, options: { id?: string; submit:
     return { ok: false, error: "Periksa kembali isian yang ditandai.", fields };
   }
   try {
-    const actor = await assertOpd(parsed.data.opd);
+    const actor = await actorForSave(parsed.data.opd, options.id);
     assertPeriodWritable(actor, parsed.data.period);
     let id: string;
     if (options.id) {
       const current = await repo.getData(options.id);
-      if (!current) throw new Error("Data tidak ditemukan.");
+      if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Data tidak ditemukan.");
       await assertOpdBerlaku(parsed.data.opd, parsed.data.period, current.opdCode);
       if (!can.edit(actor, current)) throw new Error("Data ini tidak dapat diubah pada status sekarang.");
       id = await repo.updateData(options.id, parsed.data, actor, options.submit);
@@ -68,7 +61,7 @@ export async function deleteData(id: string): Promise<ActionResult> {
     arg(idSchema, id);
     const actor = await currentActor();
     const current = await repo.getData(id);
-    if (!current) throw new Error("Data tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Data tidak ditemukan.");
     if (!can.edit(actor, current)) throw new Error("Hanya draf atau data yang dikembalikan yang dapat dihapus.");
     if (current.status === "approved") throw new Error("Record yang tayang harus ditarik dari portal dulu sebelum dihapus.");
     await repo.deleteData(id, actor);
@@ -88,7 +81,7 @@ export async function reviewData(id: string, decision: Decision, note?: string):
     ({ id, decision, note } = arg(reviewArgs, { id, decision, note }));
     const actor = await currentActor();
     const current = await repo.getData(id);
-    if (!current) throw new Error("Data tidak ditemukan.");
+    if (!current || !can.read(actor, current.opdId, current.period)) throw new Error("Data tidak ditemukan.");
     const from = current.status;
     const { to, note: text } = await decide({ actor, domain: "data", noun: "Data", record: current, decision, note });
     await repo.transition(id, from, to, actor, text);
@@ -152,7 +145,7 @@ async function importContext(codes: string[]) {
   if (!can.import(actor)) throw new Error("Peran Anda tidak dapat mengimpor data.");
   const locked = can.lockedOpd(actor);
   const period = periodScope(actor);
-  const [lockedOpd, existing, options, resolver, deps] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, period), periods.cmsPeriodOptions(actor), radFor(), dependencyRefs(period)]);
+  const [lockedOpd, existing, options, resolver, deps] = await Promise.all([locked ? opdCodeOf(locked) : null, repo.existingCodes(codes, period, locked), periods.cmsPeriodOptions(actor), radFor(), dependencyRefs(period)]);
   return { actor, ctx: { existing, lockedOpd, periods: options, radFor: resolver, ...deps } };
 }
 

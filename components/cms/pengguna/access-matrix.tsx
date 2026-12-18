@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { RoleGrant } from "@/lib/pengguna/grants";
-import { defaultsFor, lockedRole, permissionCatalog, type Permission } from "@/lib/permissions";
+import { defaultsFor, lockedRole, permissionCatalog, togglePermission, type Permission } from "@/lib/permissions";
 import type { Role } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -42,7 +42,7 @@ export function AccessMatrix({ grants, users }: { grants: RoleGrant[]; users: Re
   const count = users[role] ?? 0;
 
   const toggle = (p: Permission, on: boolean) =>
-    setDrafts((d) => ({ ...d, [role]: on ? [...current(role), p] : current(role).filter((x) => x !== p) }));
+    setDrafts((d) => ({ ...d, [role]: togglePermission(d[role] ?? info.perms, p, on) }));
 
   const discard = (r: Role) =>
     setDrafts((d) => {
