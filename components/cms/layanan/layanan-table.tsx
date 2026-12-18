@@ -19,7 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { StatusTabs } from "@/components/cms/status-tabs";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { metodeLabel, metodeOptions, targetLabel, targetOptions } from "@/lib/layanan/reference";
+import { formatTargets, metodeLabel, metodeOptions, targetOptions } from "@/lib/layanan/reference";
 import { can, type Actor } from "@/lib/permissions";
 import { type PeriodOptions } from "@/lib/probis/reference";
 import { useOpd } from "@/components/opd/opd-context";
@@ -54,7 +54,7 @@ export function LayananTable({ rows, actor, periods }: { rows: LayananRecord[]; 
   const scoped = useMemo(
     () =>
       rows.filter(
-        (r) => (!pd.length || pd.includes(r.opdCode)) && (!metode.length || metode.includes(r.metode)) && (!target.length || target.includes(r.target)) && matchesCmsPeriod(r.period, period),
+        (r) => (!pd.length || pd.includes(r.opdCode)) && (!metode.length || metode.includes(r.metode)) && (!target.length || r.target.some((value) => target.includes(value))) && matchesCmsPeriod(r.period, period),
       ),
     [rows, pd, metode, target, period],
   );
@@ -149,7 +149,7 @@ export function LayananTable({ rows, actor, periods }: { rows: LayananRecord[]; 
           { header: "Tujuan", hideable: true, defaultHidden: true, cell: (r) => clamp(r.tujuan) },
           { header: "Fungsi", hideable: true, defaultHidden: true, cell: (r) => clamp(r.fungsi) },
           { header: "Urusan pemerintahan (RAB 2)", hideable: true, defaultHidden: true, sortValue: (r) => r.rab2 ?? "", cell: (r) => <span className="text-muted-foreground">{r.rab2 ? rabs.forPeriod(r.period).label(r.rab2) : "—"}</span> },
-          { header: "Target layanan", hideable: true, defaultHidden: true, sortValue: (r) => r.target, cell: (r) => targetLabel[r.target] },
+          { header: "Target layanan", hideable: true, defaultHidden: true, sortValue: (r) => formatTargets(r.target), cell: (r) => formatTargets(r.target) },
           { header: "Potensi manfaat", hideable: true, defaultHidden: true, cell: (r) => clamp(r.manfaat) },
           { header: "Potensi ekonomi", hideable: true, defaultHidden: true, cell: (r) => clamp(r.ekonomi) },
           { header: "RAL 4", hideable: true, defaultHidden: true, sortValue: (r) => r.ralL4 ?? "", cell: (r) => <span className="text-muted-foreground">{rals.forPeriod(r.period).text(r.ralL4) ?? "—"}</span> },

@@ -25,7 +25,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { activeFilterCount, countBy, emptyFilter, filterFromParams, filterLayanan, filterToParams, ralOptions, ralTree, sanitizeFilter, type LayananFilter } from "@/lib/layanan/query";
 import { colorByCount } from "@/lib/palette";
 import { useRalSet } from "@/components/layanan/ral-context";
-import { RAL_PUBLIK, isDigital, metodeLabel, metodeOptions, targetLabel, targetOptions, type Metode, type Target } from "@/lib/layanan/reference";
+import { RAL_PUBLIK, formatTargets, isDigital, metodeLabel, metodeOptions, targetLabel, targetOptions, type Metode, type Target } from "@/lib/layanan/reference";
 import type { RabIndex } from "@/lib/probis/rab-index";
 import { type PeriodOptions } from "@/lib/probis/reference";
 import { useRabSet } from "@/components/probis/rab-context";
@@ -262,7 +262,7 @@ export function ServiceDashboard({
               { header: "ID Layanan", className: "whitespace-nowrap", sortValue: (l) => l.id, cell: (l) => <span className="font-medium text-muted-foreground tabular-nums">{l.id}</span> },
               { header: "Nama layanan", sortValue: (l) => l.name, cell: (l) => <span className="font-semibold">{l.name}</span> },
               { header: "Metode", hideable: true, sortValue: (l) => metodeLabel[l.metode], cell: (l) => <StatusBadge status={metodeLabel[l.metode]} /> },
-              { header: "Target", hideable: true, sortValue: (l) => targetLabel[l.target], cell: (l) => targetLabel[l.target] },
+              { header: "Target", hideable: true, sortValue: (l) => formatTargets(l.target), cell: (l) => formatTargets(l.target) },
               { header: "Perangkat Daerah", hideable: true, sortValue: (l) => pdName(l.pd), cell: (l) => pdName(l.pd) },
               { header: "Tujuan", hideable: true, defaultHidden: true, sortValue: (l) => l.tujuan, cell: (l) => <span className="line-clamp-2 text-muted-foreground">{l.tujuan}</span> },
               { header: "RAL 1", hideable: true, defaultHidden: true, sortValue: (l) => l.ral1, cell: (l) => <span className="text-muted-foreground">{ralLabel(l.ral1)}</span> },
@@ -299,7 +299,7 @@ export function ServiceDashboard({
             </div>
           </DetailSection>
           <div className="grid gap-2 sm:grid-cols-2">
-            <DetailField label="Target layanan" value={targetLabel[selected.target]} />
+            <DetailField label="Target layanan" value={formatTargets(selected.target)} />
             <DetailField label="Unit pelaksana" value={selected.unit || "—"} />
             <DetailField label="Urusan pemerintahan" value={selected.rab2 ? rabs.forPeriod(selected.period).label(selected.rab2) : "—"} />
             <DetailField label="Kementerian/Lembaga terkait" value={selected.kl ?? "—"} />

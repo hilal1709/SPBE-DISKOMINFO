@@ -18,7 +18,7 @@ export function LayananImport({ canImport, canExport }: { canImport: boolean; ca
         noun: "layanan",
         workbook: "Domain Arsitektur Layanan",
         sheet: "Layanan",
-        hint: "RAL Level 1–2 dilengkapi dari Level 3; target, metode, dan proses bisnis dicocokkan otomatis.",
+        hint: "Pisahkan beberapa target layanan dengan koma. RAL Level 1–2 dilengkapi dari Level 3.",
         template: "/templates/layanan.xlsx",
         exportHref: "/api/export/layanan",
         listHref: "/cms/layanan",

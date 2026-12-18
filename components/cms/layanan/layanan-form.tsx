@@ -27,8 +27,9 @@ import { useRabSet } from "@/components/probis/rab-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,7 +41,7 @@ import type { LayananRecord } from "@/lib/types";
 import { useOpd } from "@/components/opd/opd-context";
 import { cn } from "@/lib/utils";
 
-type Values = { [K in Exclude<keyof LayananInput, "probis">]-?: string } & { probis: string[] };
+type Values = { [K in Exclude<keyof LayananInput, "probis" | "target">]-?: string } & { probis: string[]; target: Target[] };
 type ProbisOption = { code: string; name: string; rab2?: string | null };
 
 const ralLabels: RefLabels = { ref: "RAL", l1: "jenis layanan", l2: "urusan", l3: "sub-urusan" };
@@ -53,7 +54,7 @@ const fromRecord = (r: LayananRecord | null, lockedOpd: string | null, activePer
   tujuan: r?.tujuan ?? "",
   fungsi: r?.fungsi ?? "",
   unit: r?.unit ?? "",
-  target: r?.target ?? "",
+  target: r?.target ?? [],
   metode: r?.metode ?? "",
   ral3: r?.ral3 ?? "",
   ralL4: r?.ralL4 ?? "",
@@ -149,11 +150,12 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
     else set(key, value);
     requestAnimationFrame(() => flash(field(key)));
   };
+  const applyTarget = (target: Target) => apply("target", [...new Set([...values.target, target])]);
   const applyAll = () => {
     if (!suggestion) return;
     apply("tujuan", suggestion.tujuan);
     apply("fungsi", suggestion.fungsi);
-    apply("target", suggestion.target);
+    applyTarget(suggestion.target);
     if (suggestion.metode) apply("metode", suggestion.metode);
     if (suggestion.ral[0]) apply("ral3", suggestion.ral[0].code);
     apply("manfaat", suggestion.manfaat);
@@ -308,11 +310,27 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
           </CardHeader>
           <CardContent>
             <FieldGroup>
-              <Field data-field="target" data-invalid={!!errors.target || undefined} className="rounded-lg">
-                <FieldLabel>Target layanan</FieldLabel>
-                <Segmented label="Target layanan" value={values.target as Target} onChange={(v) => set("target", v)} options={targetOptions} />
-                <FieldError>{errors.target}</FieldError>
-              </Field>
+              <FieldSet
+                data-field="target"
+                aria-invalid={!!errors.target || undefined}
+                aria-describedby={errors.target ? "layanan-target-help layanan-target-error" : "layanan-target-help"}
+                className="gap-2 rounded-lg"
+              >
+                <FieldLegend variant="label">Target layanan</FieldLegend>
+                <FieldDescription id="layanan-target-help">Pilih satu atau lebih.</FieldDescription>
+                <div className="flex flex-wrap gap-2">
+                  {targetOptions.map(({ value, label }) => (
+                    <FieldLabel key={value} className="min-h-9 flex-auto cursor-pointer items-center rounded-full border border-border px-3.5 hover:bg-muted/50 has-aria-checked:border-primary/30 has-aria-checked:bg-primary/5">
+                      <Checkbox
+                        checked={values.target.includes(value)}
+                        onCheckedChange={(checked) => set("target", checked === true ? [...values.target, value] : values.target.filter((target) => target !== value))}
+                      />
+                      {label}
+                    </FieldLabel>
+                  ))}
+                </div>
+                <FieldError id="layanan-target-error">{errors.target}</FieldError>
+              </FieldSet>
               <Field data-field="metode" data-invalid={!!errors.metode || undefined} className="rounded-lg">
                 <FieldLabel>Metode layanan</FieldLabel>
                 <Segmented label="Metode layanan" value={values.metode as Metode} onChange={(v) => set("metode", v)} options={metodeOptions} />
@@ -410,7 +428,7 @@ export function LayananForm({ record, lockedOpd, periods: { periods, active } }:
               <SuggestItem
                 label="Target & metode"
                 text={[targetLabel[suggestion.target], suggestion.metode && metodeLabel[suggestion.metode]].filter(Boolean).join(" · ")}
-                onApply={() => (apply("target", suggestion.target), suggestion.metode && apply("metode", suggestion.metode))}
+                onApply={() => (applyTarget(suggestion.target), suggestion.metode && apply("metode", suggestion.metode))}
               />
               <div data-suggest className="grid gap-1.5 rounded-xl bg-muted/60 p-3">
                 <p className="eyebrow">RAL Level 3</p>

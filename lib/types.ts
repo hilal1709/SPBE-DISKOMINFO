@@ -1,3 +1,4 @@
+import type { Target } from "@/lib/layanan/reference";
 import type { DefaultMuatan } from "@/lib/peta-rencana/muatan";
 /** Peran bawaan (sheet Functional Requirement). */
 export type BuiltinRole = "operator_opd" | "organisasi" | "validator_data" | "validator_aplikasi" | "validator_infrastruktur" | "validator_keamanan" | "operator_diskominfo" | "admin" | "pimpinan" | "superadmin";
@@ -47,7 +48,7 @@ export type Layanan = {
   /** Kode Perangkat Daerah. */
   pd: string;
   unit: string;
-  target: "masyarakat" | "usaha" | "asn" | "pemerintah";
+  target: Target[];
   metode: "elektronik" | "hybrid" | "tatap_muka";
   period: string;
   ral1: string;

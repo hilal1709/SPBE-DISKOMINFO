@@ -4,15 +4,9 @@ import { cached, TAGS } from "@/lib/cache";
 
 /** Akses data Domain Layanan untuk dashboard publik (server saja). */
 
-const targets = ["masyarakat", "usaha", "asn", "pemerintah"];
 const methods = ["elektronik", "hybrid", "tatap_muka"];
 
-/** Target & metode disimpan sebagai kode pilihan; teks bebas lama disamakan ke pilihan dashboard. */
-const toTarget = (text: string | null): Layanan["target"] => {
-  if (text && targets.includes(text)) return text as Layanan["target"];
-  const t = (text ?? "").toLowerCase();
-  return /usaha|investor|industri/.test(t) ? "usaha" : /asn|pegawai/.test(t) ? "asn" : /pemerintah|perangkat|opd|instansi/.test(t) ? "pemerintah" : "masyarakat";
-};
+/** Teks metode lama disamakan ke pilihan dashboard. */
 const toMetode = (text: string | null): Layanan["metode"] => {
   if (text && methods.includes(text)) return text as Layanan["metode"];
   const t = (text ?? "").toLowerCase();
@@ -46,7 +40,7 @@ async function loadListApprovedServices(): Promise<{ rows: Layanan[]; sample: bo
     fungsi: r.function_name ?? "",
     pd: r.opd_code,
     unit: r.unit ?? "",
-    target: toTarget(r.target),
+    target: r.target ?? ["masyarakat"],
     metode: toMetode(r.method),
     period: r.period,
     ral1: r.ral1,

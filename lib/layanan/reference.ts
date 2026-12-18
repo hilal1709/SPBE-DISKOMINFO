@@ -4,7 +4,8 @@ import type { RabIndex, RabNode } from "@/lib/probis/rab-index";
  * Referensi Domain Layanan (sumber: template analis "Domain Arsitektur Layanan.xlsx").
  * RAL disimpan sebagai node berbentuk RabNode agar indeksnya memakai makeRabIndex.
  */
-export type Target = "masyarakat" | "usaha" | "asn" | "pemerintah";
+export const targetCodes = ["masyarakat", "usaha", "asn", "pemerintah"] as const;
+export type Target = (typeof targetCodes)[number];
 export const targetOptions: { value: Target; label: string }[] = [
   { value: "masyarakat", label: "Masyarakat" },
   { value: "usaha", label: "Pelaku Usaha" },
@@ -12,6 +13,7 @@ export const targetOptions: { value: Target; label: string }[] = [
   { value: "pemerintah", label: "Pemerintah" },
 ];
 export const targetLabel = Object.fromEntries(targetOptions.map((o) => [o.value, o.label])) as Record<Target, string>;
+export const formatTargets = (targets: readonly Target[]) => targets.map((target) => targetLabel[target]).join(", ");
 
 export type Metode = "elektronik" | "hybrid" | "tatap_muka";
 export const metodeOptions: { value: Metode; label: string }[] = [

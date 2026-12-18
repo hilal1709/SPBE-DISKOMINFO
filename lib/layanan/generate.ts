@@ -57,7 +57,7 @@ function generate(): Layanan[] {
         fungsi: `Mendukung ${lower(sampleRal.byCode.get(ral3)!.name)} pada ${pd.name}.`,
         pd: pd.code,
         unit: `${pick(unitPelaksana)} ${pd.name}`,
-        target,
+        target: [target],
         metode,
         period: activePeriod,
         ral1: ral2.slice(0, 6),

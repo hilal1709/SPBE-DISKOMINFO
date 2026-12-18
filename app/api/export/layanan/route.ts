@@ -3,7 +3,7 @@ import { forbidden, xlsxResponse } from "@/lib/export/xlsx-response";
 import { can, cmsViewPeriod, currentActor, opdScope } from "@/lib/access";
 import { listLayanan } from "@/lib/layanan/cms-repo";
 import { ral } from "@/lib/layanan/ral";
-import { metodeLabel, targetLabel } from "@/lib/layanan/reference";
+import { formatTargets, metodeLabel } from "@/lib/layanan/reference";
 import { rab } from "@/lib/probis/rab";
 import { reviewLabel } from "@/lib/probis/reference";
 import { refResolver } from "@/lib/reference/versioned";
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
         "Tujuan Layanan": r.tujuan,
         "Fungsi Layanan": r.fungsi ?? "",
         "Urusan Pemerintahan → RAB Level 2": cell(rabIndex, r.rab2),
-        "→ Target Layanan": targetLabel[r.target],
+        "→ Target Layanan": formatTargets(r.target),
         "Potensi Manfaat": r.manfaat ?? "",
         "Potensi Ekonomi": r.ekonomi ?? "",
         "→ RAL Level 4 (Dependency)": deep(r.ralL4),

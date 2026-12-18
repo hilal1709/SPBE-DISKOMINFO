@@ -52,7 +52,13 @@ const SELECT = `
   left join ral_references r1 on r1.id = r2.parent_id
   left join rab_references rb on rb.id = s.rab_id`;
 
-type Row = Record<string, string | null> & { updated_at: Date; is_sample: boolean; ral_review: boolean; probis: { id: string; name: string }[] };
+type Row = Record<string, string | null> & {
+  target: LayananRecord["target"] | null;
+  updated_at: Date;
+  is_sample: boolean;
+  ral_review: boolean;
+  probis: { id: string; name: string }[];
+};
 
 const toRecord = (r: Row): LayananRecord => ({
   id: r.id!,
@@ -65,7 +71,7 @@ const toRecord = (r: Row): LayananRecord => ({
   opdCode: r.opd_code!,
   opdName: r.opd_name!,
   period: r.period ?? "",
-  target: (r.target ?? "masyarakat") as LayananRecord["target"],
+  target: r.target ?? ["masyarakat"],
   metode: (r.method ?? "tatap_muka") as LayananRecord["metode"],
   status: r.status as SubmissionStatus,
   ral1: r.ral1,

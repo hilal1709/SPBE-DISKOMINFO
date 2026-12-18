@@ -1,6 +1,7 @@
 "use client";
 import { BarChart } from "@/components/charts";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { countBy } from "@/lib/layanan/query";
 import { metodeOptions, targetOptions, type Metode } from "@/lib/layanan/reference";
 import type { Layanan } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -23,20 +24,23 @@ export function TargetMetodeCard({
   onSelect: (target: string, metode: string) => void;
   className?: string;
 }) {
-  const count = (t: string, m: string) => rows.filter((l) => l.target === t && l.metode === m).length;
   const selected = targetOptions.flatMap((t, label) => metodeOptions.flatMap((m, series) => (target.includes(t.value) && metode.includes(m.value) ? [{ label, series }] : [])));
 
   return (
     <Card data-reveal className={cn("gap-3", className)}>
       <CardHeader>
         <CardTitle as="h2" className="section-title">Target × metode layanan</CardTitle>
+        <CardDescription>Satu layanan dihitung di setiap target yang dipilih.</CardDescription>
       </CardHeader>
       <CardContent className="min-h-72 flex-1">
         <BarChart
           horizontal
           stacked
           labels={targetOptions.map((t) => t.label)}
-          series={metodeOptions.map((m) => ({ label: m.label, data: targetOptions.map((t) => count(t.value, m.value)), color: metodeColor[m.value] }))}
+          series={metodeOptions.map((m) => {
+            const counts = countBy(rows.filter((l) => l.metode === m.value), "target");
+            return { label: m.label, data: targetOptions.map((t) => counts.get(t.value) ?? 0), color: metodeColor[m.value] };
+          })}
           selected={selected}
           onSelect={(label, series) => onSelect(targetOptions[label]!.value, metodeOptions[series]!.value)}
         />

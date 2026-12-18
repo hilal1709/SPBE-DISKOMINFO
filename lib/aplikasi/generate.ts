@@ -1,5 +1,6 @@
 import { allData } from "@/lib/data/generate";
 import { allLayanan } from "@/lib/layanan/generate";
+import type { Target } from "@/lib/layanan/reference";
 import { allProbis, mulberry32 } from "@/lib/probis/generate";
 import { pdByCode, sampleActivePeriod as activePeriod, samplePeriods as periods } from "@/lib/probis/reference";
 import type { Aplikasi, DataInfo, Layanan, Probis } from "@/lib/types";
@@ -52,8 +53,8 @@ const stacks: [string, number, string[]][] = [
 const mobileStack: [string, string[]] = ["Dart", ["Flutter"]];
 /** Mesin basis data (peluang); aplikasi mobile sebagian memakai SQLite lokal. */
 const mesinOdds: [string, number][] = [["MySQL", 0.46], ["PostgreSQL", 0.26], ["MariaDB", 0.12], ["SQL Server", 0.07], ["MongoDB", 0.05], ["Oracle", 0.04]];
-const targetRaa: Record<Layanan["target"], [string, string]> = { masyarakat: ["RAA.02.01", "RAA.01.01"], usaha: ["RAA.02.01", "RAA.01.01"], asn: ["RAA.02.02", "RAA.01.02"], pemerintah: ["RAA.02.02", "RAA.01.02"] };
-const targetCustomer: Record<Layanan["target"], string> = { masyarakat: "Masyarakat", usaha: "Pelaku usaha", asn: "ASN Pemkab Gresik", pemerintah: "Perangkat Daerah" };
+const targetRaa: Record<Target, [string, string]> = { masyarakat: ["RAA.02.01", "RAA.01.01"], usaha: ["RAA.02.01", "RAA.01.01"], asn: ["RAA.02.02", "RAA.01.02"], pemerintah: ["RAA.02.02", "RAA.01.02"] };
+const targetCustomer: Record<Target, string> = { masyarakat: "Masyarakat", usaha: "Pelaku usaha", asn: "ASN Pemkab Gresik", pemerintah: "Perangkat Daerah" };
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 function generate(): Aplikasi[] {
@@ -88,7 +89,7 @@ function generate(): Aplikasi[] {
     return "MySQL";
   };
 
-  const push = (seed: Seed, layananLinked: Layanan[], target: Layanan["target"]) => {
+  const push = (seed: Seed, layananLinked: Layanan[], target: Target) => {
     if (names.has(seed.name)) return;
     const linked = [...new Map(layananLinked.map((l) => [l.name, l])).values()];
     names.add(seed.name);
@@ -146,8 +147,9 @@ function generate(): Aplikasi[] {
     const name = pick([`Sistem Informasi ${base}`, `e-${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}`, `${base} Online`, `Aplikasi ${base}`]);
     const r = random();
     const pengembang = r < 0.62 ? "DISKOMINFO" : r < 0.84 ? l.pd : pick(vendors);
-    const [khusus, umum] = targetRaa[l.target];
-    push({ name, uraian: `Aplikasi ${lower(base)} pada ${pdByCode.get(l.pd)!.name}`, pengembang, operasional: l.pd, raa2: random() < 0.72 ? khusus : umum }, [l], l.target);
+    const target = l.target[0] ?? "masyarakat";
+    const [khusus, umum] = targetRaa[target];
+    push({ name, uraian: `Aplikasi ${lower(base)} pada ${pdByCode.get(l.pd)!.name}`, pengembang, operasional: l.pd, raa2: random() < 0.72 ? khusus : umum }, [l], target);
   }
   return [...rows, ...previousPeriod(rows, mulberry32(2026))];
 }

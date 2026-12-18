@@ -186,7 +186,7 @@ export async function commitLayananImport(rows: LayananImportRow[], options: { s
         period: r.period,
         tujuan: r.tujuan ?? "",
         fungsi: r.fungsi ?? undefined,
-        target: r.target!,
+        target: r.target,
         metode: r.metode!,
         ral3: r.ral3 ?? "",
         ralL4: r.ralL4 ?? undefined,

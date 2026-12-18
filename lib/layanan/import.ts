@@ -3,7 +3,7 @@ import { readWorkbook } from "@/lib/security/upload";
 import { findInZip, matchPd, normalize, text } from "@/lib/probis/import";
 import type { RabIndex } from "@/lib/probis/rab-index";
 import type { PeriodOptions } from "@/lib/probis/reference";
-import { metodeLabel, targetLabel, type Metode, type Target } from "./reference";
+import { formatTargets, metodeLabel, targetLabel, type Metode, type Target } from "./reference";
 
 export type ImportIssue = { level: "error" | "warning"; message: string };
 export type LayananImportRow = {
@@ -15,7 +15,7 @@ export type LayananImportRow = {
   opd: string | null;
   opdRaw: string | null;
   period: string;
-  target: Target | null;
+  target: Target[];
   targetRaw: string | null;
   metode: Metode | null;
   metodeRaw: string | null;
@@ -82,6 +82,22 @@ export function toTarget(raw: string | null): { value: Target | null; guessed: b
   return { value, guessed: true };
 }
 
+export function toTargets(raw: string | null): { values: Target[]; guessed: boolean; unknown: string[] } {
+  const values = new Set<Target>();
+  const unknown: string[] = [];
+  let guessed = false;
+  for (const part of (raw ?? "").split(/[,;\r\n]+|\s+dan\s+/i).map((value) => value.trim()).filter(Boolean)) {
+    const target = toTarget(part);
+    if (target.value) {
+      values.add(target.value);
+      guessed ||= target.guessed;
+    } else {
+      unknown.push(part);
+    }
+  }
+  return { values: [...values], guessed, unknown };
+}
+
 /** Teks metode bebas → pilihan tetap. `guessed` bila tidak sama persis dengan label. */
 export function toMetode(raw: string | null): { value: Metode | null; guessed: boolean } {
   const v = (raw ?? "").toLowerCase().trim();
@@ -125,7 +141,7 @@ function parseSheet(data: Uint8Array): Raw[] {
         opd: matchPd(opdRaw),
         opdRaw,
         period: period ? period.replace(/\s*[-–—]\s*/, "–") : "",
-        target: toTarget(targetRaw).value,
+        target: toTargets(targetRaw).values,
         targetRaw,
         metode: toMetode(metodeRaw).value,
         metodeRaw,
@@ -207,9 +223,10 @@ export function validateRows(
       next.rab2 = null;
     }
 
-    const target = toTarget(row.targetRaw);
-    if (!target.value) issues.push({ level: "error", message: row.targetRaw ? `Target “${row.targetRaw}” tidak dikenali (Masyarakat, Pelaku Usaha, ASN/Pegawai, Pemerintah)` : "Target layanan kosong" });
-    else if (target.guessed) issues.push({ level: "warning", message: `Target “${row.targetRaw}” dibaca sebagai ${targetLabel[target.value]}` });
+    const target = toTargets(row.targetRaw);
+    if (target.unknown.length) issues.push({ level: "error", message: `Target “${target.unknown.join(", ")}” tidak dikenali (Masyarakat, Pelaku Usaha, ASN/Pegawai, Pemerintah)` });
+    else if (!target.values.length) issues.push({ level: "error", message: "Target layanan kosong" });
+    else if (target.guessed) issues.push({ level: "warning", message: `Target “${row.targetRaw}” dibaca sebagai ${formatTargets(target.values)}` });
     const metode = toMetode(row.metodeRaw);
     if (!metode.value) issues.push({ level: "error", message: row.metodeRaw ? `Metode “${row.metodeRaw}” tidak dikenali (Elektronik, Hybrid, Tatap muka)` : "Metode layanan kosong" });
     else if (metode.guessed) issues.push({ level: "warning", message: `Metode “${row.metodeRaw}” dibaca sebagai ${metodeLabel[metode.value]}` });
@@ -246,7 +263,7 @@ export function validateRows(
       else if (existing.has(`${row.code}|${next.period}`)) issues.push({ level: "warning", message: `ID sudah ada di periode ${next.period}` });
       seen.add(`${row.code}|${next.period}`);
     }
-    return { ...next, target: target.value, metode: metode.value, issues };
+    return { ...next, target: target.values, metode: metode.value, issues };
   });
 }
 

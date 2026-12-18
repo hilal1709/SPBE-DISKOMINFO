@@ -40,7 +40,9 @@ try {
       await client.query(
         `insert into services (code, name, purpose, function_name, unit, target, method, benefit, economic_potential, risk, mitigation, kl,
            opd_id, period_id, ral_id, rab_id, status, approved_at, is_sample)
-         select t.*, 'approved'::submission_status, now(), true
+         select t.code, t.name, t.purpose, t.function_name, t.unit, string_to_array(t.target, ','), t.method,
+                t.benefit, t.economic_potential, t.risk, t.mitigation, t.kl, t.opd_id, t.period_id, t.ral_id, t.rab_id,
+                'approved'::submission_status, now(), true
          from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[],
                      $13::uuid[], $14::uuid[], $15::uuid[], $16::uuid[])
            as t(code, name, purpose, function_name, unit, target, method, benefit, economic_potential, risk, mitigation, kl, opd_id, period_id, ral_id, rab_id)
@@ -51,7 +53,7 @@ try {
           batch.map((r) => r.tujuan),
           batch.map((r) => r.fungsi),
           batch.map((r) => r.unit),
-          batch.map((r) => r.target),
+          batch.map((r) => r.target.join(",")),
           batch.map((r) => r.metode),
           batch.map((r) => r.manfaat),
           batch.map((r) => r.ekonomi),

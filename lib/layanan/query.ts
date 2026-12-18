@@ -10,16 +10,23 @@ export const emptyFilter = (period: string): LayananFilter => ({ pd: [], target:
 const listKeys = ["pd", "target", "metode", "ral1", "ral2", "ral3"] as const;
 
 export function filterLayanan(rows: Layanan[], f: LayananFilter) {
-  return rows.filter((l) => l.period === f.period && listKeys.every((key) => !f[key].length || f[key].includes(l[key])));
+  return rows.filter((l) => l.period === f.period && listKeys.every((key) => {
+    if (!f[key].length) return true;
+    if (key === "target") return l.target.some((target) => f.target.includes(target));
+    return f[key].includes(l[key]);
+  }));
 }
 
 export function activeFilterCount(f: LayananFilter, defaultPeriod: string) {
   return listKeys.filter((key) => f[key].length).length + (f.period !== defaultPeriod ? 1 : 0);
 }
 
-export function countBy(rows: Layanan[], key: "pd" | "target" | "metode" | "ral1" | "ral2" | "ral3") {
+export function countBy(rows: Layanan[], key: (typeof listKeys)[number]) {
   const counts = new Map<string, number>();
-  for (const row of rows) counts.set(row[key], (counts.get(row[key]) ?? 0) + 1);
+  for (const row of rows) {
+    const values = key === "target" ? row.target : [row[key]];
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
   return counts;
 }
 

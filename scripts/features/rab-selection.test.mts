@@ -76,7 +76,7 @@ test("L2 tanpa anak hanya boleh menjadi klasifikasi utama untuk RAD, RAA, dan RA
 const common = { opd: "OPD", name: "Uji", period: "2026", probis: ["P"], uraian: "Uraian pengujian", tujuan: "Tujuan pengujian" };
 const strict = { referencesOnly: true };
 for (const [fields, schema, input] of [
-  [ralFields, makeLayananInput(rab, rab, strict), { ...common, metode: "elektronik", target: "asn" }],
+  [ralFields, makeLayananInput(rab, rab, strict), { ...common, metode: "elektronik", target: ["asn"] }],
   [radFields, makeDataInput(rab, strict), { ...common, sifat: "terbuka", jenis: "statistik", validitas: "Harian", interoperabel: true }],
   [raaFields, makeAplikasiInput(rab, strict), { ...common, fungsi: "Fungsi pengujian", luaran: "Laporan", basis: "web", lisensi: "open_source", bahasa: "TS", pengembang: "PD" }],
   [raiFields, makeInfrastrukturInput(rab, strict), { ...common, probis: [], jenis: "fasilitas" }],

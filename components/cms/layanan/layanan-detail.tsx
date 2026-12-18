@@ -9,7 +9,7 @@ import { QueueList } from "@/components/cms/review-queue";
 import { useRal, useRalSet } from "@/components/layanan/ral-context";
 import { useRab } from "@/components/probis/rab-context";
 import { Badge } from "@/components/ui/badge";
-import { metodeLabel, targetLabel } from "@/lib/layanan/reference";
+import { formatTargets, metodeLabel } from "@/lib/layanan/reference";
 import type { Actor, ReviewStage } from "@/lib/permissions";
 import type { LayananRecord } from "@/lib/types";
 
@@ -60,7 +60,7 @@ export function LayananDetail({ record, actor, onClose }: { record: LayananRecor
         </div>
       </DetailSection>
       <div className="grid gap-2 sm:grid-cols-2">
-        <DetailField label="Target layanan" value={targetLabel[record.target]} />
+        <DetailField label="Target layanan" value={formatTargets(record.target)} />
         <DetailField label="Bidang/UPT pelaksana" value={record.unit ?? "—"} />
         <DetailField label="Urusan pemerintahan" value={record.rab2 ? rab.label(record.rab2) : "—"} />
         <DetailField label="Kementerian/Lembaga terkait" value={record.kl ?? "—"} />

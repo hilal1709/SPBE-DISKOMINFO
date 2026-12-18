@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ralFields } from "@/lib/reference/selection";
 import type { RabIndex } from "@/lib/probis/rab-index";
+import { targetCodes } from "./reference";
 
 const optionalText = z.string().trim().max(2000).optional().transform((v) => v || null);
 
@@ -18,7 +19,10 @@ export function makeLayananInput(ral: RabIndex, rab: RabIndex, { referencesOnly 
       tujuan: z.string().trim().min(10, "Tuliskan tujuan layanan (minimal 10 karakter)").max(2000),
       fungsi: optionalText,
       unit: optionalText,
-      target: z.enum(["masyarakat", "usaha", "asn", "pemerintah"], { message: "Pilih target layanan" }),
+      target: z.array(z.enum(targetCodes, { message: "Target layanan tidak dikenali" }))
+        .min(1, "Pilih minimal satu target layanan")
+        .max(targetCodes.length, "Maksimal empat target layanan")
+        .transform((targets) => targetCodes.filter((target) => targets.includes(target))),
       metode: z.enum(["elektronik", "hybrid", "tatap_muka"], { message: "Pilih metode layanan" }),
       ral3: z
         .string()
