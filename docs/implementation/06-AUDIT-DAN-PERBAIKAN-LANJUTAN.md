@@ -32,12 +32,17 @@ Tidak ada hard delete identitas OPD: identitas dipakai lintas periode dan foreig
 
 ## D. Audit prioritas Gap Analysis
 
-Implementasi sumber berada di `lib/gap/detect.ts` dan `lib/gap/rules.ts`. Prioritas **bukan skor berbobot**; setiap aturan memberi prioritas tetap atau memilih kategori berdasarkan kondisi SQL berikut. Sumber data adalah tabel domain per periode dengan status `approved`, serta tabel relasi/domain yang disebutkan.
+Aturan di `lib/gap/detect.ts` dan `lib/gap/rules.ts` memeriksa entri tervalidasi (`approved`) pada periode yang dipindai. Setiap probis AS-IS, Upgrade, dan Baru diperiksa dengan matriks yang sama seperti dashboard (`lib/gap/chain.ts`). Setiap domain yang belum terhubung menghasilkan satu temuan per probis. Temuan khusus objek lain seperti layanan dan aplikasi tetap diperiksa secara terpisah.
 
-| Aturan | Indikator/kondisi | Prioritas di source |
+Jika **tiga atau lebih dari lima domain belum terpenuhi**, prioritas probis dan seluruh temuan kelengkapannya menjadi **Tinggi** untuk semua status probis. Jika hanya satu atau dua domain belum terpenuhi, setiap temuan mengikuti tabel di bawah dan prioritas probis mengikuti temuan tertinggi. Probis lengkap tidak memiliki prioritas kelengkapan. Pemindaian ulang memperbarui prioritas temuan otomatis probis yang masih terbuka.
+
+| Aturan | Indikator/kondisi | Prioritas dasar |
 |---|---|---|
-| `probis_tanpa_aplikasi` | Proses bisnis `new`/`upgrade` tanpa aplikasi approved tertaut | `new` tinggi; `upgrade` sedang |
-| `probis_tanpa_layanan` | Proses bisnis `new`/`upgrade` tanpa layanan approved tertaut | rendah |
+| `probis_tanpa_layanan` | Tidak ada layanan tertaut | AS-IS tinggi, lainnya rendah |
+| `probis_tanpa_data` | Tidak ada data yang terhubung langsung atau melalui layanan | AS-IS sedang, lainnya rendah |
+| `probis_tanpa_aplikasi` | Tidak ada aplikasi yang terhubung langsung atau melalui layanan atau data | AS-IS dan Baru tinggi, Upgrade sedang |
+| `probis_tanpa_infra` | Tidak ada infrastruktur yang terhubung langsung atau melalui aplikasi | sedang |
+| `probis_tanpa_keamanan` | Tidak ada kegiatan keamanan yang terhubung melalui data, aplikasi, atau infrastruktur | AS-IS tinggi, lainnya sedang |
 | `layanan_belum_digital` | `services.method` tatap muka atau hybrid | tatap muka tinggi; hybrid sedang |
 | `layanan_tanpa_data` | Tidak ada dataset approved tertaut lewat `dataset_services` | rendah |
 | `data_tidak_interoperabel` | `datasets.interoperable = false` | sedang |
@@ -50,19 +55,17 @@ Implementasi sumber berada di `lib/gap/detect.ts` dan `lib/gap/rules.ts`. Priori
 
 Perbaikan terbukti: `standar_kedaluwarsa` sebelumnya hanya memeriksa bentuk `YYYY-MM-DD` sebelum cast ke `date`; bentuk yang tampak benar tetapi tanggalnya mustahil (misalnya hari di luar bulan) dapat membuat seluruh pemindaian gagal saat cast. Cast sekarang dijalankan hanya setelah tahun, bulan, hari, dan tahun kabisat lolos pemeriksaan. Teks tanggal pada temuan disusun dari substring sehingga tidak melakukan cast terpisah.
 
-Dialog detail Gap Analysis dan preview import sekarang menyertakan alasan kategori prioritas sesuai rule dan kondisi tersebut. Tidak ada bobot atau ambang baru yang diperkenalkan.
+Dialog detail Gap Analysis dan pratinjau impor menyertakan dasar penentuan prioritas.
 
-## E. Import massal Gap Analysis ke Peta Rencana
+## E. Temuan manual dan impor Gap Analysis ke Peta Rencana
 
-1. Pilih periode dan, bila perlu, filter OPD; halaman menampilkan jumlah rekomendasi yang memenuhi syarat.
-2. Untuk import semua lintas OPD pada periode itu, pilih **Import semua**. Untuk import sesuai filter OPD, centang satu atau beberapa temuan berstatus terbuka pada tabel lalu pilih **Import pilihan**.
-3. Dialog preview menampilkan jumlah, kode sumber, rekomendasi, OPD, domain/muatan, periode, prioritas, dan dasar prioritas. Pengguna harus menekan **Konfirmasi import**.
-4. Server memeriksa permission, periode, status gap, syarat OPD/sasaran, dan sumber ganda lagi dalam transaksi. Setiap kegiatan membawa `source='gap'`, `source_ref` kode gap, muatan/domain, sasaran, tahun awal periode, OPD, tautan ke subjek, target, dan prioritas awal pada catatan evaluasi.
-5. Gap yang berhasil menjadi `diusulkan`. Kegiatan dapat diubah/dijadwalkan ulang lewat formulir Peta Rencana. Pembuatan, pengubahan isian utama, pengalihan tahun, penolakan, dan penghapusan kegiatan dicatat pada `validation_history` dan histori tampil di form edit. Menolak usulan menyimpan alasan, menandai gap diabaikan, dan membatalkan kegiatan terkait tanpa menghapusnya.
-
-Syarat preview: gap terbuka, bukan data contoh, OPD berlaku dan berkode, sasaran terisi, muatan dikenal, panjang rekomendasi/nama maksimal 250 karakter, target maksimal 500 karakter, dan belum terhubung ke roadmap. Batas ini mengikuti schema formulir Peta Rencana agar import tidak melewati validasi yang sama. Rekaman yang tidak memenuhi syarat dilewati. Item dengan `source_ref` yang sudah ada di periode yang sama dikenali sebagai duplikat dan tidak dibuat ulang.
-
-Tidak ada import dijalankan selama implementasi ini. Aksi hanya berjalan setelah konfirmasi pada UI. Tidak ada migrasi, seed, atau operasi tulis database yang dijalankan.
+1. Pilih periode, OPD, status proses bisnis, dan prioritas sesuai kebutuhan. Filter **Tinggi** menampilkan proses bisnis dan temuan dengan prioritas tinggi. Filter status hanya mencakup temuan yang objeknya proses bisnis.
+2. Gunakan **Tambah temuan manual** untuk mencatat kondisi saat ini, target, dan rekomendasi beserta domain dan prioritasnya. Pilih OPD yang berlaku jika temuan akan diimpor. Pemindaian ulang hanya memperbarui temuan otomatis.
+3. Centang baris lalu pilih **Impor pilihan**, atau gunakan **Impor semua** untuk seluruh temuan yang memenuhi syarat sesuai filter dan pencarian di semua halaman tabel.
+4. Periksa pratinjau. Jika ada sasaran yang kosong, pilih satu sasaran strategis untuk melengkapinya. Sasaran yang sudah terisi tetap dipakai. Temuan **Data contoh** tetap menghasilkan kegiatan berpenanda contoh dan dapat tampil di Peta Rencana publik.
+5. Setelah **Konfirmasi impor**, server memeriksa kembali izin, cakupan OPD, periode, dan ID yang ditinjau. Hanya temuan terbuka dengan OPD aktif, domain dikenal, rekomendasi maksimal 250 karakter, target maksimal 500 karakter, dan belum terhubung ke kegiatan yang dapat diimpor. Temuan yang tidak lagi memenuhi syarat dilewati.
+6. Kegiatan menyimpan `source='gap'`, `source_ref` kode temuan, OPD, muatan, sasaran, tahun awal periode, target, tautan subjek jika ada, dan prioritas awal pada catatan evaluasi. Sumber yang sudah ada pada periode tersebut tidak dibuat ulang. Temuan yang terhubung menjadi **Diusulkan**.
+7. Kegiatan dapat diubah atau dijadwalkan ulang lewat formulir Peta Rencana. Riwayat perubahan tersimpan pada `validation_history`. Penolakan mencatat alasan, menandai temuan diabaikan, dan membatalkan kegiatan terkait tanpa menghapusnya.
 
 ## Status validasi (4 Desember 2026)
 

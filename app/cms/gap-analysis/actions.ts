@@ -8,6 +8,8 @@ import { fail, refresh, type ActionResult } from "@/lib/cms/result";
 import * as repo from "@/lib/gap/cms-repo";
 import { gapInput, type GapInput } from "@/lib/gap/schema";
 import { rencanaInput, type RencanaInput } from "@/lib/peta-rencana/schema";
+import { assertOpdBerlaku } from "@/lib/opd/repo";
+import { sasaranStrategis } from "@/lib/probis/reference";
 
 /** Gap Analysis dikelola Diskominfo (Admin Operator) dan tim Diskominfo, sama dengan Peta Rencana. */
 async function manager() {
@@ -18,7 +20,7 @@ async function manager() {
 
 async function assertGapWritable(actor: Actor, id: string) {
   const record = await repo.getGap(id);
-  if (!record) throw new Error("Temuan tidak ditemukan.");
+  if (!record || !can.read(actor, record.opdId, record.period)) throw new Error("Temuan tidak ditemukan.");
   assertPeriodWritable(actor, record.period);
 }
 
@@ -88,6 +90,7 @@ export async function saveGapAction(input: GapInput, options: { id?: string }): 
     const actor = await manager();
     assertPeriodWritable(actor, parsed.data.period);
     if (options.id) await assertGapWritable(actor, options.id);
+    if (parsed.data.opd) await assertOpdBerlaku(parsed.data.opd, parsed.data.period);
     const id = await repo.saveGap(parsed.data, actor, options.id);
     refresh();
     return { ok: true, data: { id } };
@@ -142,18 +145,19 @@ export async function proposeGapAction(id: string, input: RencanaInput): Promise
   }
 }
 
-/** Import semua gap yang memenuhi syarat, atau ID terpilih setelah pengguna meninjau preview. */
-export async function bulkImportGapsAction(input: { period: string; mode: "all" | "selected"; ids?: string[] }): Promise<ActionResult<{ imported: number; duplicates: number; skipped: number; eligible: number }>> {
+/** Kedua mode hanya mengimpor ID yang telah ditinjau, termasuk saat filter aktif. */
+export async function bulkImportGapsAction(input: { period: string; mode: "all" | "selected"; ids: string[]; sasaran?: string }): Promise<ActionResult<{ imported: number; duplicates: number; skipped: number; eligible: number }>> {
   const parsed = z.object({
     period: periodName,
     mode: z.enum(["all", "selected"]),
-    ids: z.array(idSchema).max(5000).optional(),
-  }).safeParse(input);
-  if (!parsed.success || (parsed.data?.mode === "selected" && !parsed.data.ids?.length)) return { ok: false, error: "Pilih sedikitnya satu rekomendasi yang memenuhi syarat." };
+    ids: z.array(idSchema).min(1, "Pilih sedikitnya satu temuan.").max(20000, "Persempit filter hingga maksimal 20.000 temuan."),
+    sasaran: z.enum(sasaranStrategis, "Pilih sasaran strategis yang berlaku.").optional(),
+  }).refine((v) => v.mode !== "selected" || v.ids.length <= 5000, "Pilih maksimal 5.000 temuan per impor pilihan.").safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   try {
     const actor = await manager();
     assertPeriodWritable(actor, parsed.data.period);
-    const result = await repo.importGapsToRoadmap(parsed.data.period, parsed.data.mode === "all" ? null : [...new Set(parsed.data.ids)], actor);
+    const result = await repo.importGapsToRoadmap(parsed.data.period, [...new Set(parsed.data.ids)], actor, parsed.data.sasaran);
     refresh();
     return { ok: true, data: result };
   } catch (error) {

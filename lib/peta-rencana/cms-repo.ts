@@ -177,7 +177,7 @@ async function logRencanaChange(client: PoolClient, actor: Actor, record: Histor
  * Sisipkan banyak kegiatan baru dengan jumlah query tetap (impor massal Gap Analysis): tiap query ±100 ms, jadi
  * menyimpan satu per satu memakan menit. ID OPD dan periode sudah diketahui pemanggil. Mengembalikan ID sesuai urutan.
  */
-export async function insertRencanaMany(client: PoolClient, rows: (RencanaValues & { opdId: string; periodId: string })[], actor: Actor) {
+export async function insertRencanaMany(client: PoolClient, rows: (RencanaValues & { opdId: string; periodId: string; isSample: boolean })[], actor: Actor) {
   if (!rows.length) return [];
   const { rows: found } = await client.query("select key, abbr from muatan where key = any($1)", [[...new Set(rows.map((v) => v.muatan))]]);
   const abbr = new Map(found.map((m) => [m.key as string, m.abbr as string]));
@@ -195,11 +195,11 @@ export async function insertRencanaMany(client: PoolClient, rows: (RencanaValues
     const id = randomUUID();
     const code = await next(prefixes[i]!, 3);
     created.push(id);
-    items.push([id, code, ...columns(v), v.opdId, v.periodId, actor.id]);
+    items.push([id, code, ...columns(v), v.opdId, v.periodId, actor.id, v.isSample]);
     for (const l of v.tautan ?? []) links.push([id, l.domain, l.code]);
     history.push(historyRow(actor, { id, code, name: v.name, opdId: v.opdId, periodId: v.periodId }, "created", createdDetail(v)));
   }
-  await insertMany(client, "roadmap_items", ["id", "code", ...COLS.split(", "), "opd_id", "period_id", "created_by"], items);
+  await insertMany(client, "roadmap_items", ["id", "code", ...COLS.split(", "), "opd_id", "period_id", "created_by", "is_sample"], items);
   await insertMany(client, "roadmap_item_links", ["roadmap_item_id", "domain", "record_code"], links);
   await insertMany(client, "validation_history", HISTORY, history);
   return created;

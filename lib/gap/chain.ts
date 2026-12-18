@@ -1,7 +1,9 @@
 import { applicationMatch } from "@/lib/infrastruktur/application-match";
+import type { PoolClient } from "pg";
 import { cached, TAGS } from "@/lib/cache";
 import { getDb } from "@/lib/db";
-import { chainStages, type ChainStage } from "./rules";
+import type { ProbisStatus } from "@/lib/probis/reference";
+import { assessProbis, chainStages, type ChainStage, type GapPriority } from "./rules";
 
 /**
  * Kelengkapan arsitektur per proses bisnis: apakah probis sudah punya layanan, data, aplikasi, infrastruktur, dan
@@ -11,6 +13,8 @@ import { chainStages, type ChainStage } from "./rules";
 export type ChainRow = {
   code: string;
   name: string;
+  probisStatus: ProbisStatus;
+  priority: GapPriority | null;
   opd: string;
   opdName: string;
   layanan: number;
@@ -23,7 +27,7 @@ export type ChainRow = {
 export type ChainItem = { code: string; name: string };
 export type ChainDetail = Record<ChainStage, ChainItem[]>;
 
-const approved = (table: string, alias: string, on: string) => `join ${table} ${alias} on ${on} and ${alias}.status = 'approved'`;
+const approved = (table: string, alias: string, on: string) => `join ${table} ${alias} on ${on} and ${alias}.period_id = $1 and ${alias}.status = 'approved'`;
 /** Kegiatan keamanan tervalidasi yang dirujuk kolom `security` (jsonb {jenis: [kode]}). */
 const securityOf = (alias: string) =>
   `cross join lateral jsonb_each(case when jsonb_typeof(${alias}.security) = 'object' then ${alias}.security else '{}'::jsonb end) e
@@ -33,7 +37,7 @@ const securityOf = (alias: string) =>
 /** CTE rantai; `pb` disaring periode ($1), cakupan OPD ($2), dan opsional kode probis ($3). */
 const CHAIN = `
   with pb as (
-    select p.id, p.code, p.name, p.opd_id from process_businesses p
+    select p.id, p.code, p.name, p.probis_status, p.opd_id, p.strategic_goal from process_businesses p
     where p.period_id = $1 and p.status = 'approved' and ($2::uuid is null or p.opd_id = $2) and ($3::text is null or p.code = $3)
   ),
   sv as (
@@ -61,7 +65,7 @@ const CHAIN = `
   )`;
 
 const SUMMARY = `${CHAIN}
-  select pb.code, pb.name, o.code as opd, coalesce(op.name, o.name) as opd_name,
+  select pb.code, pb.name, pb.probis_status, pb.opd_id, pb.strategic_goal, o.code as opd, coalesce(op.name, o.name) as opd_name,
          coalesce(n.layanan, 0)::int as layanan, coalesce(n.data, 0)::int as data, coalesce(n.aplikasi, 0)::int as aplikasi,
          coalesce(n.infrastruktur, 0)::int as infrastruktur, coalesce(n.keamanan, 0)::int as keamanan
   from pb
@@ -90,11 +94,21 @@ async function periodId(period: string) {
   return { pool, id: (found.rows[0]?.id as string | undefined) ?? null };
 }
 
+type Coverage = Record<ChainStage, number> & {
+  code: string; name: string; probis_status: ProbisStatus; opd_id: string; strategic_goal: string | null; opd: string; opd_name: string;
+};
+
+/** Pemindaian membaca matriks yang sama dalam transaksi, tanpa cache dashboard. */
+export async function readCoverage(client: Pick<PoolClient, "query">, periodId: string, opdId: string | null) {
+  const { rows } = await client.query<Coverage>(SUMMARY, [periodId, opdId, null]);
+  return rows.map((row) => ({ ...row, assessment: assessProbis(row.probis_status, row) }));
+}
+
 async function loadCoverage(period: string, opdId: string | null): Promise<ChainRow[]> {
   const { pool, id } = await periodId(period);
   if (!id) return [];
-  const { rows } = await pool.query(SUMMARY, [id, opdId, null]);
-  return rows.map((r) => ({ code: r.code, name: r.name, opd: r.opd, opdName: r.opd_name, layanan: r.layanan, data: r.data, aplikasi: r.aplikasi, infrastruktur: r.infrastruktur, keamanan: r.keamanan }));
+  const rows = await readCoverage(pool, id, opdId);
+  return rows.map((r) => ({ code: r.code, name: r.name, probisStatus: r.probis_status, priority: r.assessment.overall, opd: r.opd, opdName: r.opd_name, layanan: r.layanan, data: r.data, aplikasi: r.aplikasi, infrastruktur: r.infrastruktur, keamanan: r.keamanan }));
 }
 
 /** Kelengkapan semua probis tervalidasi satu periode (di-cache; dibersihkan saat isian domain berubah). */

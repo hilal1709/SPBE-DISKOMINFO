@@ -1,6 +1,8 @@
 import { applicationMatch } from "@/lib/infrastruktur/application-match";
 import type { PoolClient } from "pg";
-import { ruleKeys, type GapPriority, type GapRule } from "./rules";
+import { statusLabel, type ProbisStatus } from "@/lib/probis/reference";
+import { readCoverage } from "./chain";
+import { chainLabel, chainStages, ruleConfig, ruleKeys, type GapPriority, type GapRule } from "./rules";
 
 /** Temuan hasil satu aturan (sebelum disimpan). */
 export type Finding = { rule: GapRule; subject_code: string; subject_name: string; opd_id: string | null; sasaran: string | null; as_is: string; rekomendasi: string; priority: GapPriority };
@@ -11,26 +13,24 @@ const sasaranVia = (table: string, col: string, id: string) =>
 
 const hasArray = (key: string) => `(jsonb_typeof(a.security->'${key}') = 'array' and jsonb_array_length(a.security->'${key}') > 0)`;
 
-/**
- * Satu query per aturan; semuanya hanya membaca entri tervalidasi (`approved`) pada periode `$1`.
- * Kolom keluaran sama dengan `Finding` (tanpa `rule`).
- */
-const queries: Record<GapRule, string> = {
-  probis_tanpa_aplikasi: `
-    select pb.code as subject_code, pb.name as subject_name, pb.opd_id, pb.strategic_goal as sasaran,
-           'Probis berstatus ' || case pb.probis_status when 'new' then 'Baru' else 'Upgrade' end || ' belum didukung aplikasi tervalidasi' as as_is,
-           case pb.probis_status when 'new' then 'Pembangunan aplikasi pendukung ' else 'Pengembangan aplikasi pendukung ' end || pb.name as rekomendasi,
-           case pb.probis_status when 'new' then 'tinggi' else 'sedang' end as priority
-    from process_businesses pb
-    where pb.period_id = $1 and pb.status = 'approved' and pb.probis_status in ('new', 'upgrade')
-      and not exists (select 1 from application_process_businesses ap join applications a on a.id = ap.application_id and a.status = 'approved' where ap.process_business_id = pb.id)`,
-  probis_tanpa_layanan: `
-    select pb.code, pb.name, pb.opd_id, pb.strategic_goal,
-           'Probis berstatus ' || case pb.probis_status when 'new' then 'Baru' else 'Upgrade' end || ' belum menghasilkan layanan tervalidasi',
-           'Perancangan layanan untuk ' || pb.name, 'rendah'
-    from process_businesses pb
-    where pb.period_id = $1 and pb.status = 'approved' and pb.probis_status in ('new', 'upgrade')
-      and not exists (select 1 from service_process_businesses sp join services s on s.id = sp.service_id and s.status = 'approved' where sp.process_business_id = pb.id)`,
+type ProbisRule = Extract<GapRule, `probis_${string}`>;
+const isProbisRule = (rule: GapRule): rule is ProbisRule => ruleConfig[rule].subjectDomain === "probis";
+
+function probisAction(rule: ProbisRule, status: ProbisStatus): string {
+  switch (rule) {
+    case "probis_tanpa_layanan": return "Perancangan layanan untuk";
+    case "probis_tanpa_data": return "Pemetaan data untuk";
+    case "probis_tanpa_aplikasi":
+      if (status === "new") return "Pembangunan aplikasi pendukung";
+      if (status === "upgrade") return "Pengembangan aplikasi pendukung";
+      return "Penyediaan aplikasi pendukung";
+    case "probis_tanpa_infra": return "Penyediaan infrastruktur pendukung";
+    case "probis_tanpa_keamanan": return "Penerapan pengamanan untuk";
+  }
+}
+
+/** Aturan selain kelengkapan probis membaca objek domain masing-masing. */
+const queries: Record<Exclude<GapRule, ProbisRule>, string> = {
   layanan_belum_digital: `
     select s.code, s.name, s.opd_id, ${sasaranVia("service_process_businesses", "service_id", "s.id")},
            case s.method when 'tatap_muka' then 'Layanan masih tatap muka' else 'Layanan masih hybrid (sebagian tatap muka)' end,
@@ -108,7 +108,21 @@ const COLUMNS = ["subject_code", "subject_name", "opd_id", "sasaran", "as_is", "
 export async function detectGaps(client: PoolClient, periodId: string): Promise<Finding[]> {
   // Berurutan: satu koneksi transaksi tidak boleh menjalankan query paralel.
   const findings: Finding[] = [];
+  const coverage = await readCoverage(client, periodId, null);
   for (const rule of ruleKeys) {
+    if (isProbisRule(rule)) {
+      const { stage } = ruleConfig[rule];
+      for (const pb of coverage) {
+        const priority = pb.assessment.byStage[stage];
+        if (!priority) continue;
+        findings.push({
+          rule, subject_code: pb.code, subject_name: pb.name, opd_id: pb.opd_id, sasaran: pb.strategic_goal,
+          as_is: `Probis ${statusLabel[pb.probis_status]} belum terhubung dengan ${chainLabel[stage].toLowerCase()} tervalidasi. ${pb.assessment.missing.length} dari ${chainStages.length} domain belum terpenuhi.`,
+          rekomendasi: `${probisAction(rule, pb.probis_status)} ${pb.name}`, priority,
+        });
+      }
+      continue;
+    }
     const sql = queries[rule];
     const { rows } = await client.query({ text: sql, values: [periodId], rowMode: "array" });
     findings.push(...rows.map((r: unknown[]) => ({ rule, ...Object.fromEntries(COLUMNS.map((c, i) => [c, r[i]])) }) as Finding));

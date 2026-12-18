@@ -49,7 +49,8 @@ type Props<T> = {
   /** Teks yang dicari untuk setiap baris. */
   searchText: (row: T) => string;
   searchPlaceholder?: string;
-  actions?: React.ReactNode;
+  /** Aksi massal dapat memakai seluruh hasil pencarian lokal sebelum paginasi. */
+  actions?: React.ReactNode | ((matched: T[]) => React.ReactNode);
   onView?: (row: T) => void;
   /** Klik seluruh baris (mis. membuka detail). */
   onRowClick?: (row: T) => void;
@@ -184,7 +185,7 @@ export function DataTable<T>({ title, description, rows, columns, rowId, searchT
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {actions}
+          {typeof actions === "function" ? actions(matched) : actions}
         </div>
       </div>
 
@@ -217,7 +218,7 @@ export function DataTable<T>({ title, description, rows, columns, rowId, searchT
                 key={rowId(row)}
                 className={cn("group/row transition-colors", onRowClick && "cursor-pointer hover:bg-accent/50 focus-visible:bg-muted/60 focus-visible:outline-none")}
                 onClick={onRowClick && (() => onRowClick(row))}
-                onKeyDown={onRowClick && ((e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onRowClick(row)))}
+                onKeyDown={onRowClick && ((e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onRowClick(row)))}
                 tabIndex={onRowClick ? 0 : undefined}
               >
                 {visible.map((column) => (

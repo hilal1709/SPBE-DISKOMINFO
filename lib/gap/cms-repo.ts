@@ -1,6 +1,7 @@
 import { usedCodesSql } from "@/lib/cms/codes";
 import type { PoolClient } from "pg";
 import type { Actor } from "@/lib/access";
+import { can } from "@/lib/permissions";
 import { getDb } from "@/lib/db";
 import { insertRencana, insertRencanaMany } from "@/lib/peta-rencana/cms-repo";
 import { muatanConfig, type DefaultMuatan } from "@/lib/peta-rencana/muatan";
@@ -125,16 +126,19 @@ async function codeMaker(client: PoolClient) {
 export function scanGaps(period: string, actor: Actor | null, { sample = false } = {}) {
   return tx(async (client) => {
     const pid = await periodId(client, period);
-    const findings = await detectGaps(client, pid);
-    const { rows: existing } = await client.query("select id, rule, subject_code, status from gap_analyses where period_id = $1 and rule is not null", [pid]);
-    const byKey = new Map(existing.map((r) => [`${r.rule}|${r.subject_code}`, r as { id: string; status: GapStatus }]));
+    const scope = actor && can.lockedOpd(actor);
+    if (actor && !can.readAll(actor) && !scope) throw new Error("Akun belum memiliki OPD.");
+    const findings = (await detectGaps(client, pid)).filter((f) => !scope || f.opd_id === scope);
+    // Kunci temuan unik per periode. Kenali juga kunci OPD lain tanpa mengubah temuannya.
+    const { rows: existing } = await client.query("select id, rule, subject_code, status, opd_id from gap_analyses where period_id = $1 and rule is not null", [pid]);
+    const byKey = new Map(existing.map((r) => [`${r.rule}|${r.subject_code}`, r]));
     const next = await codeMaker(client);
     const seen = new Set(findings.map((f) => `${f.rule}|${f.subject_code}`));
     // Ratusan temuan sekaligus: simpan massal lewat unnest agar satu pemindaian = beberapa query saja.
     const fresh = findings.filter((f) => !byKey.has(`${f.rule}|${f.subject_code}`));
     const open = findings.flatMap((f) => {
       const found = byKey.get(`${f.rule}|${f.subject_code}`);
-      return found?.status === "terbuka" ? [{ ...f, id: found.id }] : [];
+      return found?.status === "terbuka" && (!scope || found.opd_id === scope) ? [{ ...f, id: found.id }] : [];
     });
     if (fresh.length) {
       const col = <K extends keyof (typeof fresh)[number]>(k: K) => fresh.map((f) => f[k]);
@@ -151,15 +155,18 @@ export function scanGaps(period: string, actor: Actor | null, { sample = false }
     }
     if (open.length)
       await client.query(
-        `update gap_analyses g set subject_name = v.subject_name, sasaran = coalesce(v.sasaran, g.sasaran), as_is = v.as_is, opd_id = v.opd_id, updated_at = now()
-         from unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::uuid[]) as v(id, subject_name, sasaran, as_is, opd_id) where g.id = v.id`,
-        [open.map((f) => f.id), open.map((f) => f.subject_name), open.map((f) => f.sasaran), open.map((f) => f.as_is), open.map((f) => f.opd_id)],
+        `update gap_analyses g set subject_name = v.subject_name, sasaran = coalesce(v.sasaran, g.sasaran), as_is = v.as_is,
+           opd_id = v.opd_id, priority = coalesce(v.priority, g.priority), updated_at = now()
+         from unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::uuid[], $6::text[]) as v(id, subject_name, sasaran, as_is, opd_id, priority)
+         where g.id = v.id and g.status = 'terbuka'`,
+        [open.map((f) => f.id), open.map((f) => f.subject_name), open.map((f) => f.sasaran), open.map((f) => f.as_is), open.map((f) => f.opd_id),
+          open.map((f) => ruleConfig[f.rule].subjectDomain === "probis" ? f.priority : null)],
       );
     const created = fresh.length;
     const updated = open.length;
-    const resolved = existing.filter((r) => r.status === "terbuka" && !seen.has(`${r.rule}|${r.subject_code}`)).map((r) => r.id);
+    const resolved = existing.filter((r) => (!scope || r.opd_id === scope) && r.status === "terbuka" && !seen.has(`${r.rule}|${r.subject_code}`)).map((r) => r.id);
     if (resolved.length)
-      await client.query("update gap_analyses set status = 'ditindaklanjuti', note = 'Tertutup otomatis: kondisi target terpenuhi saat pemindaian', updated_at = now() where id = any($1)", [resolved]);
+      await client.query("update gap_analyses set status = 'ditindaklanjuti', note = 'Tertutup otomatis: kondisi target terpenuhi saat pemindaian', updated_at = now() where id = any($1) and status = 'terbuka'", [resolved]);
     return { created, updated, closed: resolved.length, total: findings.length };
   });
 }
@@ -167,13 +174,15 @@ export function scanGaps(period: string, actor: Actor | null, { sample = false }
 async function opdId(client: PoolClient, code: string | null) {
   if (!code) return null;
   const { rows } = await client.query("select id from opd where code = $1", [code]);
-  return (rows[0]?.id as string | undefined) ?? null;
+  if (!rows[0]) throw new Error("Perangkat Daerah tidak ditemukan.");
+  return rows[0].id as string;
 }
 
 /** Simpan temuan manual (baru) atau ubah isian temuan yang ada. */
 export function saveGap(v: GapValues, actor: Actor, id?: string) {
   return tx(async (client) => {
     const [pid, opd] = await Promise.all([periodId(client, v.period), opdId(client, v.opd)]);
+    if (!can.read(actor, opd, v.period)) throw new Error("Perangkat Daerah di luar cakupan akun Anda.");
     const values = [pid, opd, v.domain, v.subjectName, v.sasaran, v.asIs, v.target, v.rekomendasi, v.priority, actor.id];
     if (id) {
       const { rowCount } = await client.query(
@@ -236,42 +245,45 @@ export async function deleteGap(id: string) {
 /** Jadikan temuan usulan Peta Rencana: kegiatan baru bersumber gap, temuan berstatus diusulkan. */
 export function proposeToRoadmap(id: string, v: RencanaValues, actor: Actor) {
   return tx(async (client) => {
-    const { rows } = await client.query("select code, status, rule, subject_code from gap_analyses where id = $1 for update", [id]);
+    const { rows } = await client.query("select code, status, rule, subject_code, is_sample from gap_analyses where id = $1 for update", [id]);
     if (!rows[0]) throw new Error("Temuan tidak ditemukan.");
     if (rows[0].status !== "terbuka") throw new Error("Hanya temuan terbuka yang bisa diusulkan.");
     const subject = ruleConfig[rows[0].rule as GapRule]?.subjectDomain;
     const tautan = subject && rows[0].subject_code ? [...(v.tautan ?? []), { domain: subject, code: rows[0].subject_code as string }] : v.tautan;
-    const roadmapId = await insertRencana(client, { ...v, tautan, source: "gap", sourceRef: rows[0].code }, actor);
+    const roadmapId = await insertRencana(client, { ...v, tautan, source: "gap", sourceRef: rows[0].code }, actor, { sample: rows[0].is_sample });
     await client.query("update gap_analyses set status = 'diusulkan', roadmap_item_id = $2, updated_by = $3, updated_at = now() where id = $1", [id, roadmapId, actor.id]);
     return roadmapId;
   });
 }
 
 /** Import gap terbuka secara atomik. Item yang tidak lagi memenuhi syarat atau sudah punya sumber roadmap dilewati. */
-export function importGapsToRoadmap(period: string, ids: string[] | null, actor: Actor) {
+export function importGapsToRoadmap(period: string, ids: string[], actor: Actor, fallbackSasaran?: string) {
   return tx(async (client) => {
     const pid = await periodId(client, period);
+    if (!can.readAll(actor) && !actor.opdId) throw new Error("Akun belum memiliki OPD.");
     const { rows } = await client.query(
-      `select g.id, g.code, g.domain, g.rule, g.subject_code, g.sasaran, g.rekomendasi, g.target, g.priority,
+      `select g.id, g.code, g.domain, g.rule, g.subject_code, g.is_sample,
+              coalesce(nullif(btrim(g.sasaran), ''), $4::text) as sasaran, g.rekomendasi, g.target, g.priority,
               ap.start_year, o.id as opd_id, o.code as opd_code
        from gap_analyses g
        join architecture_periods ap on ap.id = g.period_id
        join opd o on o.id = g.opd_id
        left join opd_periods op on op.opd_id = o.id and op.period_id = g.period_id
-       where g.period_id = $1 and g.status = 'terbuka' and g.roadmap_item_id is null and not g.is_sample
-         and g.sasaran is not null and btrim(g.sasaran) <> ''
-         and char_length(g.rekomendasi) <= 250 and char_length(g.target) <= 500
+       where g.period_id = $1 and g.status = 'terbuka' and g.roadmap_item_id is null
+         and ($3::uuid is null or g.opd_id = $3)
+         and char_length(coalesce(nullif(btrim(g.sasaran), ''), $4::text)) between 3 and 500
+         and char_length(btrim(g.rekomendasi)) >= 3 and char_length(g.rekomendasi) <= 250 and char_length(g.target) <= 500
          and coalesce(op.active, o.active, true)
-         and ($2::uuid[] is null or g.id = any($2::uuid[]))
+         and g.id = any($2::uuid[])
        order by g.code for update of g`,
-      [pid, ids],
+      [pid, ids, can.lockedOpd(actor), fallbackSasaran ?? null],
     );
     // Semua dikerjakan massal: jumlah query tetap, berapa pun temuannya.
     const prior = await client.query(
-      "select distinct on (source_ref) source_ref, id from roadmap_items where period_id = $1 and source = 'gap' and source_ref = any($2) order by source_ref, created_at",
+      "select distinct on (source_ref) source_ref, id, is_sample, opd_id from roadmap_items where period_id = $1 and source = 'gap' and source_ref = any($2) order by source_ref, created_at",
       [pid, rows.map((row) => row.code)],
     );
-    const existing = new Map(prior.rows.map((r) => [r.source_ref as string, r.id as string]));
+    const existing = new Map(prior.rows.map((r) => [r.source_ref as string, r]));
     const fresh = rows.filter((row) => !existing.has(row.code) && muatanConfig[row.domain as DefaultMuatan]);
     const values = fresh.map((row) => {
       const muatan = row.domain as DefaultMuatan;
@@ -295,12 +307,15 @@ export function importGapsToRoadmap(period: string, ids: string[] | null, actor:
         sourceRef: row.code as string,
         tautan: subjectDomain && row.subject_code ? [{ domain: subjectDomain, code: row.subject_code as string }] : [],
       };
-      return { ...value, opdId: row.opd_id as string, periodId: pid };
+      return { ...value, opdId: row.opd_id as string, periodId: pid, isSample: row.is_sample as boolean };
     });
     const created = await insertRencanaMany(client, values, actor);
     const linked = [
       ...fresh.map((row, i) => [row.id as string, created[i]!]),
-      ...rows.filter((row) => existing.has(row.code)).map((row) => [row.id as string, existing.get(row.code)!]),
+      ...rows.flatMap((row) => {
+        const priorItem = existing.get(row.code);
+        return priorItem && priorItem.is_sample === row.is_sample && priorItem.opd_id === row.opd_id ? [[row.id as string, priorItem.id as string]] : [];
+      }),
     ];
     if (linked.length)
       await client.query(
@@ -311,7 +326,7 @@ export function importGapsToRoadmap(period: string, ids: string[] | null, actor:
     const imported = created.length;
     const duplicates = linked.length - imported;
     const eligible = rows.length;
-    return { imported, duplicates, skipped: Math.max(0, (ids?.length ?? eligible) - imported - duplicates), eligible };
+    return { imported, duplicates, skipped: Math.max(0, ids.length - imported - duplicates), eligible };
   });
 }
 
