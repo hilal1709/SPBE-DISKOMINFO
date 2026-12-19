@@ -51,7 +51,7 @@ const nextConfig: NextConfig = {
       ...(process.env.SITE_INDEXABLE === "true" ? [] : [{ source: "/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] }]),
       // Data CMS & ekspor tidak boleh disimpan cache bersama/peramban.
       { source: "/(cms|keamanan|api|akun)/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
-      { source: "/(cms|keamanan|login)", headers: [{ key: "Cache-Control", value: "no-store" }] },
+      { source: "/(cms|keamanan|login|daftar)", headers: [{ key: "Cache-Control", value: "no-store" }] },
     ];
   },
   experimental: {

@@ -5,9 +5,13 @@ import { can, currentActor } from "@/lib/access";
 import { fail, type ActionResult } from "@/lib/cms/result";
 import * as grants from "@/lib/pengguna/grants";
 import * as users from "@/lib/pengguna/repo";
+import { canAssignRole, type Actor } from "@/lib/permissions";
 import { broadcastChange } from "@/lib/realtime/server";
 import { logAuthEvent } from "@/lib/security/audit";
 import { assertAdminQuota } from "@/lib/security/rate-limit";
+import { notifyDecision } from "@/lib/security/email-verification";
+import { decisionSchema } from "@/lib/pengguna/registration-schema";
+import { decideRegistration } from "@/lib/pengguna/registration-repo";
 import { arg, idSchema, roleKey } from "@/lib/security/schemas";
 import type { Role } from "@/lib/types";
 
@@ -47,12 +51,12 @@ async function keepSuperadmin(target: users.UserAccount) {
  * Hanya Superadmin yang boleh memberi atau mengubah akun Superadmin, walau izin "users" diberikan ke peran lain.
  * Pengelola akun lain tidak boleh menyentuh akun berperan lebih kuat dari dirinya (mis. reset sandi lalu masuk sebagai akun itu).
  */
-async function guardSuperadmin(actor: { role: Role; perms: readonly string[] }, ...roles: Role[]) {
+async function guardSuperadmin(actor: Pick<Actor, "role" | "perms">, ...roles: Role[]) {
   if (actor.role === "superadmin") return;
   if (roles.includes("superadmin")) throw new Error("Hanya Superadmin yang dapat mengelola akun Superadmin.");
   for (const role of roles) {
     const access = await grants.roleAccess(role);
-    if (access?.perms.some((p) => !actor.perms.includes(p))) throw new Error(`Peran ${access.label} memiliki hak akses melebihi peran Anda.`);
+    if (access && !canAssignRole(actor, role, access.perms)) throw new Error(`Peran ${access.label} memiliki hak akses melebihi peran Anda.`);
   }
 }
 
@@ -64,6 +68,27 @@ async function roleAdmin() {
 }
 
 /* ---------- Akun ---------- */
+
+export async function reviewRegistration(input: unknown): Promise<ActionResult<{ notified: boolean }>> {
+  try {
+    const actor = await currentActor();
+    if (!actor.id || actor.demo || !can.reviewAccountRequests(actor)) throw new Error("Anda tidak memiliki izin meninjau pengajuan akun.");
+    await assertAdminQuota(actor.id);
+    const data = arg(decisionSchema, input);
+    if (data.decision === "approve") {
+      if (!(await grants.roleExists(data.role))) throw new Error("Peran tidak dikenal.");
+      await guardSuperadmin(actor, data.role);
+    }
+    const email = await decideRegistration(data, actor.id);
+    done();
+    // Keputusan sudah tersimpan. Galat email tidak boleh membatalkan atau mengulang persetujuan.
+    const notified = await notifyDecision(email, data.decision === "reject" ? data.reason : null)
+      .then(() => true, () => false);
+    return { ok: true, data: { notified } };
+  } catch (error) {
+    return fail(error);
+  }
+}
 
 export async function createAccount(input: unknown): Promise<ActionResult<{ name: string; email: string; password: string }>> {
   try {
@@ -130,6 +155,23 @@ export async function resetAccountPassword(id: string): Promise<ActionResult<{ p
     const password = await users.resetPassword(id);
     await logAuthEvent("password_reset", { userId: id, email: target.email });
     return { ok: true, data: { password } };
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function deleteAccount(id: string): Promise<ActionResult> {
+  try {
+    arg(idSchema, id);
+    const actor = await userAdmin();
+    const target = await users.getUser(id);
+    if (!target) throw new Error("Akun tidak ditemukan.");
+    await guardSuperadmin(actor, target.role);
+    if (target.id === actor.id) throw new Error("Akun sendiri tidak dapat dihapus.");
+    await keepSuperadmin(target);
+    await users.deleteUser(id);
+    done();
+    return { ok: true, data: undefined };
   } catch (error) {
     return fail(error);
   }

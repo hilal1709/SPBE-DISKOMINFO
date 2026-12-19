@@ -127,26 +127,22 @@ export function AccessMatrix({ grants, users }: { grants: RoleGrant[]; users: Re
             <CardTitle as="h2" className="section-title">{info.label}</CardTitle>
             <CardDescription>{locked ? "Superadmin selalu memegang semua hak akses." : (info.description ?? "Centang hak akses peran ini.")}</CardDescription>
           </div>
-          {!locked && (
-            <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" size="sm" disabled={pending} onClick={() => setDialog("edit")}>
+                <Icon icon={Edit02Icon} size={14} />
+                Ubah nama
+              </Button>
               {!info.builtin && !dirty(role) && (
-                <>
-                  <Button variant="ghost" size="sm" disabled={pending} onClick={() => setDialog("edit")}>
-                    <Icon icon={Edit02Icon} size={14} />
-                    Ubah nama
-                  </Button>
                   <Button
                     variant={confirmDelete ? "destructive" : "ghost"}
                     size="sm"
                     disabled={pending || count > 0}
                     title={count ? `Masih dipakai ${count} akun` : undefined}
-                    onClick={() => (confirmDelete ? remove() : setConfirmDelete(true))}
-                    onBlur={() => setConfirmDelete(false)}
+                    onClick={() => setConfirmDelete(true)}
                   >
                     <Icon icon={Delete02Icon} size={14} />
-                    {confirmDelete ? "Yakin hapus?" : "Hapus"}
+                    Hapus peran
                   </Button>
-                </>
               )}
               {info.builtin && info.custom && !dirty(role) && (
                 <Button variant="ghost" size="sm" disabled={pending} onClick={restore}>
@@ -158,11 +154,10 @@ export function AccessMatrix({ grants, users }: { grants: RoleGrant[]; users: Re
                   Batal
                 </Button>
               )}
-              <Button size="sm" loading={pending} disabled={!dirty(role)} onClick={save}>
+              {!locked && <Button size="sm" loading={pending} disabled={!dirty(role)} onClick={save}>
                 Simpan
-              </Button>
+              </Button>}
             </div>
-          )}
         </CardHeader>
         <CardContent className="grid gap-6">
           {groups.map((group) => (
@@ -207,6 +202,18 @@ export function AccessMatrix({ grants, users }: { grants: RoleGrant[]; users: Re
           }}
         />
       )}
+      <Dialog open={confirmDelete} onOpenChange={(open) => !open && !pending && setConfirmDelete(false)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Hapus peran?</DialogTitle>
+            <DialogDescription>Peran {info.label} dan hak aksesnya akan dihapus permanen.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" disabled={pending} onClick={() => setConfirmDelete(false)}>Batal</Button>
+            <Button variant="destructive" loading={pending} onClick={remove}>Hapus peran</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Reveal>
   );
 }

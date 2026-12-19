@@ -10,7 +10,21 @@ Portal arsitektur SPBE (dashboard publik) dan CMS. Modul dibangun bertahap; saat
 3. (Opsional) `pnpm seed:contoh` mengisi 3.501 probis contoh dan `pnpm seed:layanan` ±460 layanan contoh (status Tervalidasi, ditandai *contoh*; jalankan probis dulu agar tautan layanan → probis terisi). Tambahkan `--hapus` untuk menghapus; tim Diskominfo juga bisa menghapus keduanya dari banner di CMS.
 4. `pnpm dev`.
 
-Di production `/cms` selalu wajib login; `AUTH_REQUIRED=false` hanya membuka mode demo di `pnpm dev`. Semua akun dengan sandi demo yang tertulis di repositori dinonaktifkan oleh migrasi 019 dan 021. Keamanan (header, rate limit, pengujian Strix): lihat `docs/security-testing.md`.
+`/cms` mewajibkan login di production dan setiap kali database terhubung. Mode demo di `pnpm dev` hanya tersedia tanpa database jika `AUTH_REQUIRED` tidak disetel ke `true`. Semua akun dengan sandi demo yang tertulis di repositori dinonaktifkan oleh migrasi 019 dan 021. Keamanan (header, rate limit, pengujian Strix): lihat `docs/security-testing.md`.
+
+### Pendaftaran dan persetujuan akun CMS
+
+1. Buka `/daftar` dari halaman login. Isi identitas, kontak, OPD aktif, jabatan, dan kata sandi. NIP opsional.
+2. Verifikasi email dengan kode 6 digit. Kode berlaku 10 menit dan maksimal 5 percobaan. Kirim ulang setelah 1 menit, maksimal 5 permintaan per jam per alamat. Kode lama tidak berlaku setelah penggantian berhasil.
+3. Superadmin masuk ke **Pengaturan → Pengajuan Akun**. Cocokkan identitas dan OPD, lalu pilih peran dan setujui atau tulis alasan penolakan. Peran awal adalah Operator OPD. Superadmin hanya bisa dibuat secara internal.
+4. Sistem mengirim hasil melalui email. Jika pengiriman gagal, keputusan tetap berlaku dan peninjau mendapat peringatan. Pendaftar yang ditolak bisa memperbaiki data dengan mendaftar ulang di `/daftar`.
+5. Pengajuan hanya menjadi akun setelah disetujui. Login memakai email, sandi, dan periode tanpa OTP, termasuk akun lama dan akun internal. Kewajiban mengganti sandi sementara tetap berlaku.
+
+Terapkan migrasi hingga `036_account_requests.sql`. Tabel pengajuan menyimpan hash sandi hingga proses peninjauan selesai. Data yang belum diverifikasi selama lebih dari sehari dibersihkan saat pendaftaran berikutnya berhasil meminta kode.
+
+[Verifikasi domain pengirim di Resend](https://resend.com/domains) dan gunakan API key dengan izin pengiriman saja. Atur `RESEND_API_KEY`, `EMAIL_FROM` dan `AUTH_SECRET` pada server. Simpan konfigurasi lokal di `.env.local`. Pengirim uji `onboarding@resend.dev` hanya bisa mengirim ke alamat pemilik akun Resend. Gunakan kunci dan domain tersendiri untuk produksi.
+
+Jalankan `pnpm exec tsx scripts/test-email-verification.mts` untuk menguji alur dengan database dan layanan email tiruan.
 
 ### CMS Proses Bisnis
 

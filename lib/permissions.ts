@@ -44,6 +44,7 @@ export const permissionCatalog = [
   { group: "Pengaturan", key: "periods", label: "Kelola periode arsitektur", hint: "Bisa berganti periode dan mengubah data periode nonaktif sesuai izin data" },
   { group: "Pengaturan", key: "opd", label: "Kelola Perangkat Daerah", hint: "Tambah, ubah, nonaktifkan, dan gabungkan OPD pada periode yang dapat diubah." },
   { group: "Pengaturan", key: "users", label: "Kelola akun pengguna", hint: "Hanya Superadmin yang dapat mengatur peran dan hak akses." },
+  { group: "Pengaturan", key: "accountRequests", label: "Tinjau pengajuan akun", hint: "Setujui atau tolak pengajuan akun yang telah memverifikasi email." },
 ] as const;
 
 export type Permission = (typeof permissionCatalog)[number]["key"];
@@ -80,7 +81,7 @@ export const defaultGrants: Record<BuiltinRole, Permission[]> = {
   validator_infrastruktur: ["readAll", "verify.infrastruktur", "export", "export.rencana", "ref.rai", "view.gap", "export.gap", "view.keamanan"],
   validator_keamanan: ["readAll", "verify.keamanan", "export", "export.rencana", "view.gap", "export.gap", "view.keamanan"],
   operator_diskominfo: ["readAll", "export", "rencana", "rencana.indikator", "rencana.muatan", "import.rencana", "export.rencana", "view.gap", "manage.gap", "export.gap", "view.keamanan"],
-  admin: except("editAny", "verify.probis", "verify.layanan", "verify.data", "verify.aplikasi", "verify.infrastruktur", "verify.keamanan", "users"),
+  admin: except("editAny", "verify.probis", "verify.layanan", "verify.data", "verify.aplikasi", "verify.infrastruktur", "verify.keamanan", "users", "accountRequests"),
   pimpinan: ["readAll", "view.gap", "view.keamanan"],
   superadmin: allPermissions,
 };
@@ -90,6 +91,9 @@ export const defaultsFor = (role: Role): Permission[] => (role in defaultGrants 
 
 /** Superadmin selalu memegang semua hak akses agar tidak ada yang terkunci di luar CMS. */
 export const lockedRole: Role = "superadmin";
+
+export const canAssignRole = (actor: Pick<Actor, "role" | "perms">, role: Role, perms: readonly Permission[]) =>
+  actor.role === lockedRole || (role !== lockedRole && perms.every((p) => actor.perms.includes(p)));
 
 /** Pengguna yang sedang bertindak di CMS. `id` null untuk mode demo (tanpa sesi). `perms` & `roleName` dimuat dari peran. */
 export type Actor = {
@@ -187,6 +191,7 @@ export const can = {
   proposeGap: (a: Actor) => can.manageGap(a) && can.manageRencana(a),
   manageOpd: (a: Actor) => has(a, "opd"),
   manageUsers: (a: Actor) => has(a, "users"),
+  reviewAccountRequests: (a: Pick<Actor, "perms">) => has(a, "accountRequests"),
   manageAccess: (a: Pick<Actor, "role" | "perms">) => a.role === lockedRole && has(a, "users"),
   /** null hanya untuk akses lintas OPD. Akun tanpa cakupan tidak boleh membuka filter. */
   lockedOpd: (a: Actor) => {

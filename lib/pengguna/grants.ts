@@ -45,7 +45,11 @@ export async function listRoles(): Promise<RoleInfo[]> {
   if (!pool) return builtin;
   try {
     const { rows } = await pool.query<{ key: string; label: string; description: string | null }>("select key, label, description from custom_roles order by label");
-    return [...builtin, ...rows.map((r) => ({ ...r, builtin: false }))];
+    const overrides = new Map(rows.map((r) => [r.key, r]));
+    return [
+      ...builtin.map((r) => ({ ...r, ...(overrides.get(r.key) ?? {}) })),
+      ...rows.filter((r) => !isBuiltinRole(r.key)).map((r) => ({ ...r, builtin: false })),
+    ];
   } catch {
     return builtin;
   }
@@ -53,15 +57,14 @@ export async function listRoles(): Promise<RoleInfo[]> {
 
 /** Hak akses efektif dari baris custom_roles/role_access yang sudah dibaca. Null bila peran sudah tidak ada. */
 export function roleGrant(role: Role, customLabel: string | null, permissions: string[] | null): { label: string; perms: Permission[] } | null {
-  if (role === lockedRole) return { label: roleLabel.superadmin, perms: allPermissions };
-  const label = isBuiltinRole(role) ? roleLabel[role] : customLabel;
+  if (role === lockedRole) return { label: customLabel ?? roleLabel.superadmin, perms: allPermissions };
+  const label = customLabel ?? (isBuiltinRole(role) ? roleLabel[role] : null);
   if (!label) return null;
   return { label, perms: permissions ? effectivePermissions(permissions) : defaultsFor(role) };
 }
 
 /** Peran beserta hak akses efektifnya, untuk sesi. Null bila peran sudah tidak ada. */
 export async function roleAccess(role: Role): Promise<{ label: string; perms: Permission[] } | null> {
-  if (role === lockedRole) return { label: roleLabel.superadmin, perms: allPermissions };
   const pool = getDb();
   if (!pool) return isBuiltinRole(role) ? { label: roleLabel[role], perms: defaultsFor(role) } : null;
   const { rows } = await pool.query<{ label: string | null; permissions: string[] | null }>(
@@ -120,9 +123,7 @@ const slug = (label: string) =>
     .slice(0, 40) || "peran";
 
 const sameLabel = async (label: string, except?: string) => {
-  if (builtinRoles.some((r) => roleLabel[r].toLowerCase() === label.toLowerCase())) return true;
-  const { rows } = await db().query("select 1 from custom_roles where lower(label) = lower($1) and key is distinct from $2", [label, except ?? null]);
-  return rows.length > 0;
+  return (await listRoles()).some((r) => r.key !== except && r.label.toLowerCase() === label.toLowerCase());
 };
 
 /** Buat peran kustom; izin awal disalin dari peran lain (opsional). */
@@ -151,8 +152,15 @@ export async function createRole(input: { label: string; description: string | n
 }
 
 export async function updateRole(key: Role, input: { label: string; description: string | null }) {
-  if (isBuiltinRole(key)) throw new Error("Peran bawaan tidak dapat diubah namanya.");
   if (await sameLabel(input.label, key)) throw new Error("Nama peran sudah dipakai.");
+  if (isBuiltinRole(key)) {
+    await db().query(
+      `insert into custom_roles (key, label, description) values ($1, $2, $3)
+       on conflict (key) do update set label = excluded.label, description = excluded.description`,
+      [key, input.label, input.description],
+    );
+    return;
+  }
   const { rowCount } = await db().query("update custom_roles set label = $2, description = $3 where key = $1", [key, input.label, input.description]);
   if (!rowCount) throw new Error("Peran tidak ditemukan.");
 }

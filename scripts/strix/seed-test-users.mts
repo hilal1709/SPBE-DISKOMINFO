@@ -26,9 +26,9 @@ const lines = ["# Akun uji Strix (database lokal saja)"];
 for (const a of accounts) {
   const password = randomBytes(12).toString("base64url");
   await client.query(
-    `insert into users (email, name, role, opd_id, password_hash, active, must_change_password)
-     values ($1, $2, $3, (select id from opd where code = $4), $5, true, false)
-     on conflict (email) do update set password_hash = excluded.password_hash, active = true, must_change_password = false, password_changed_at = null`,
+    `insert into users (email, name, role, opd_id, password_hash, active, must_change_password, email_verified_at)
+     values ($1, $2, $3, (select id from opd where code = $4), $5, true, false, now())
+     on conflict (email) do update set password_hash = excluded.password_hash, active = true, must_change_password = false, password_changed_at = null, email_verified_at = now()`,
     [a.email, a.name, a.role, a.opd, await bcrypt.hash(password, 10)],
   );
   lines.push(`${a.role}${a.opd ? ` (${a.opd})` : ""}: ${a.email} / ${password}`);

@@ -35,12 +35,12 @@ import type { PeriodOptions } from "@/lib/probis/reference";
 const LoginHighlights = dynamic(() => import("@/components/blocks/login-highlights"), { ssr: false });
 
 /** Isian & petunjuk akun demo hanya untuk pengembangan lokal. */
-const DEMO = process.env.NODE_ENV !== "production";
 const DEMO_EMAIL = "admin@gresikkab.go.id";
 const DEMO_PASSWORD = "admin123";
 
-export default function LoginForm({ periods }: { periods: PeriodOptions }) {
-  const [error, formAction, pending] = useActionState(login, undefined);
+export default function LoginForm({ periods, demo: demoEnabled }: { periods: PeriodOptions; demo: boolean }) {
+  const demo = process.env.NODE_ENV !== "production" && demoEnabled;
+  const [{ error }, formAction, pending] = useActionState(login, {});
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -102,7 +102,7 @@ export default function LoginForm({ periods }: { periods: PeriodOptions }) {
                 CMS SPBE
               </span>
               <WordStagger as="h1" text="Masuk ke akun Anda" className="mt-4 block text-2xl font-bold tracking-tight sm:text-[1.7rem]" />
-              <p className="mt-1.5 text-sm text-muted-foreground">Kelola arsitektur SPBE Perangkat Daerah Anda.</p>
+              <p className="mt-1.5 text-sm text-muted-foreground">Gunakan akun yang sudah aktif.</p>
             </div>
 
             <form ref={form} action={formAction} noValidate className="relative mt-7">
@@ -137,7 +137,7 @@ export default function LoginForm({ periods }: { periods: PeriodOptions }) {
                       autoCapitalize="none"
                       spellCheck={false}
                       placeholder="nama@gresikkab.go.id"
-                      defaultValue={DEMO ? DEMO_EMAIL : undefined}
+                      defaultValue={demo ? DEMO_EMAIL : undefined}
                     />
                   </InputGroup>
                 </Field>
@@ -154,7 +154,7 @@ export default function LoginForm({ periods }: { periods: PeriodOptions }) {
                       type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
                       placeholder="••••••••"
-                      defaultValue={DEMO ? DEMO_PASSWORD : undefined}
+                      defaultValue={demo ? DEMO_PASSWORD : undefined}
                       onKeyUp={(e) => setCapsLock(e.getModifierState("CapsLock"))}
                       onKeyDown={(e) => setCapsLock(e.getModifierState("CapsLock"))}
                       onBlur={() => setCapsLock(false)}
@@ -186,6 +186,9 @@ export default function LoginForm({ periods }: { periods: PeriodOptions }) {
                 </Button>
               </FieldGroup>
             </form>
+            <p className="relative mt-5 text-center text-sm text-muted-foreground">
+              Belum punya akun? <Link className="font-semibold text-link hover:underline" href="/daftar">Daftar akun</Link>
+            </p>
           </SpotlightCard>
 
           <p data-aos="fade-blur" data-aos-delay="250" className="mt-5 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
@@ -193,7 +196,7 @@ export default function LoginForm({ periods }: { periods: PeriodOptions }) {
             Koneksi terenkripsi dan sesi terlindungi
           </p>
 
-          {DEMO && (
+          {demo && (
             <button
               type="button"
               onClick={fillDemo}
@@ -212,7 +215,7 @@ export default function LoginForm({ periods }: { periods: PeriodOptions }) {
 }
 
 /** Panel kiri: ilustrasi dengan parallax kursor (GSAP) dan sorotan (Swiper). */
-function Aside() {
+export function Aside() {
   const root = useRef<HTMLElement>(null);
   const wide = useWide();
 

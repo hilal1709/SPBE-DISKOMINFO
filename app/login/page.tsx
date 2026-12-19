@@ -7,5 +7,5 @@ export default function Login() {
 }
 
 async function LoginPage() {
-  return <LoginForm periods={await periodOptions()} />;
+  return <LoginForm periods={await periodOptions()} demo={process.env.NODE_ENV !== "production" && !process.env.DATABASE_URL} />;
 }

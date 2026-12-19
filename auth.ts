@@ -43,7 +43,7 @@ const demoAdmin: UserRow = {
 const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString("hex"), BCRYPT_COST);
 
 const credentialsSchema = z.object({
-  email: z.email().trim().toLowerCase().max(254),
+  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
   password: z.string().min(1).max(200),
   period: z.string().trim().min(1).max(40),
 });
@@ -66,8 +66,6 @@ const PER_EMAIL = { limit: 50, windowSec: 60 * 60 };
 
 async function findUser(email: string) {
   const db = getDb();
-  let databaseUnavailable = false;
-
   if (db) {
     try {
       const result = await db.query<UserRow>(
@@ -76,12 +74,11 @@ async function findUser(email: string) {
       );
       return result.rows[0];
     } catch (error) {
-      databaseUnavailable = true;
       console.error("[auth] Gagal membaca tabel users. Periksa DATABASE_URL (di Vercel pakai Supabase pooler):", error instanceof Error ? error.message : error);
+      throw new ServiceUnavailable();
     }
   }
 
-  if (databaseUnavailable && isProduction) throw new ServiceUnavailable();
   if (!isProduction && email === demoAdmin.email) return demoAdmin;
   return undefined;
 }
@@ -139,18 +136,19 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         } else if (isProduction || !samplePeriods.includes(period)) return null;
         await clear(emailIpKey);
         if (user.id === demoAdmin.id) return { id: user.id, name: user.name, email: user.email, role: user.role, period };
+        if (!pool) throw new ServiceUnavailable();
         // Tanpa baris sesi tidak ada login (gagal-tertutup; jalankan migrasi 022 sebelum deploy).
         let sid: string;
         try {
-          sid = await createSession(user.id, { ip, userAgent: request.headers.get("user-agent") });
+          sid = await createSession(user, { ip, userAgent: request.headers.get("user-agent") });
         } catch (error) {
           console.error("[auth] Gagal membuat sesi (jalankan migrasi 022):", error instanceof Error ? error.message : error);
           throw new ServiceUnavailable();
         }
         // Hash lama (biaya < BCRYPT_COST) dinaikkan diam-diam selagi sandi asli tersedia.
         const rehash = bcrypt.getRounds(user.password_hash) < BCRYPT_COST ? await hashPassword(password) : null;
-        await getDb()
-          ?.query("update users set last_login_at = now(), password_hash = coalesce($2, password_hash) where id = $1", [user.id, rehash])
+        await pool
+          .query("update users set last_login_at = now(), password_hash = coalesce($2, password_hash) where id = $1 and password_hash = $3", [user.id, rehash, user.password_hash])
           .catch(() => undefined);
         await logAuthEvent("login", { userId: user.id, email, ip });
 

@@ -1,7 +1,7 @@
 import {
   Building03Icon, Calendar03Icon, CheckListIcon, CheckmarkBadge01Icon, ComputerIcon, CustomerService01Icon, DashboardSquare01Icon,
   Database01Icon, FileImportIcon, FlowConnectionIcon, GitCompareIcon, Layers01Icon, ListViewIcon, Route01Icon,
-  ServerStack01Icon, Settings02Icon, ShieldKeyIcon, Target02Icon, TaskAdd01Icon, TaskDone01Icon, UserGroupIcon, UserLock01Icon,
+  ServerStack01Icon, Settings02Icon, ShieldKeyIcon, Target02Icon, TaskAdd01Icon, TaskDone01Icon, UserCheck01Icon, UserGroupIcon, UserLock01Icon,
 } from "@hugeicons/core-free-icons";
 import type { IconSvgElement } from "@/components/icon";
 import { can, type Actor, type Permission } from "@/lib/permissions";
@@ -143,6 +143,7 @@ export const cmsNav: NavEntry[] = [
       { href: "/cms/pengaturan/periode", label: "Periode Arsitektur", icon: Calendar03Icon, section: "Periode Arsitektur", description: "Tambah dan aktifkan periode arsitektur", perm: "periods" },
       { href: "/cms/pengaturan/opd", label: "Perangkat Daerah", icon: Building03Icon, section: "Perangkat Daerah", description: "Nama dan keberlakuan OPD per periode", perm: "opd" },
       { href: "/cms/pengaturan/pengguna", label: "Akun Pengguna", icon: UserGroupIcon, section: "Akun Pengguna", description: "Tambah, ubah peran, dan nonaktifkan akun", perm: "users" },
+      { href: "/cms/pengaturan/pengajuan-akun", label: "Pengajuan Akun", icon: UserCheck01Icon, section: "Pengajuan Akun", description: "Tinjau pendaftar yang sudah memverifikasi email", perm: can.reviewAccountRequests },
       { href: "/cms/pengaturan/hak-akses", label: "Hak Akses", icon: UserLock01Icon, section: "Hak Akses", description: "Atur izin tiap peran", perm: can.manageAccess },
     ],
   },

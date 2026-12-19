@@ -6,7 +6,7 @@ export default function robots(): MetadataRoute.Robots {
   // Versi pengembangan/staging: larang seluruh situs (S4).
   if (!indexable) return { rules: { userAgent: "*", disallow: "/" } };
   return {
-    rules: { userAgent: "*", allow: "/", disallow: ["/cms", "/api", "/login", "/design-system", "/keamanan", "/akun"] },
+    rules: { userAgent: "*", allow: "/", disallow: ["/cms", "/api", "/login", "/daftar", "/design-system", "/keamanan", "/akun"] },
     sitemap: absoluteUrl("/sitemap.xml"),
   };
 }

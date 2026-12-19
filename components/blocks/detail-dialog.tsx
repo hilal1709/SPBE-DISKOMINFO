@@ -14,6 +14,7 @@ export function DetailDialog({
   title,
   description,
   meta,
+  footer,
   children,
 }: {
   open: boolean;
@@ -22,6 +23,7 @@ export function DetailDialog({
   title: string;
   description?: string;
   meta?: React.ReactNode;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -35,9 +37,9 @@ export function DetailDialog({
         </DialogHeader>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 px-6 py-5">{children}</div>
         <DialogFooter className="sticky bottom-0 mx-0 mb-0">
-          <DialogClose asChild>
+          {footer ?? <DialogClose asChild>
             <Button>Tutup</Button>
-          </DialogClose>
+          </DialogClose>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

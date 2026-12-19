@@ -5,7 +5,7 @@ import { cmsNav, flattenNav, navFor } from "@/lib/navigation";
 import { insertRencana } from "@/lib/peta-rencana/cms-repo";
 import { rencanaInput } from "@/lib/peta-rencana/schema";
 import { roleGrant, storedPermissions } from "@/lib/pengguna/grants";
-import { allPermissions, can, canWritePeriod, defaultGrants, togglePermission, type Actor, type Permission } from "@/lib/permissions";
+import { allPermissions, can, canAssignRole, canWritePeriod, defaultGrants, togglePermission, type Actor, type Permission } from "@/lib/permissions";
 
 const actor = (...perms: Permission[]): Actor => ({
   id: "uji", name: "Uji", role: "kustom_uji", roleName: "Uji", opdId: "opd-a", demo: false, activePeriod: "2025–2029", perms,
@@ -34,6 +34,25 @@ test("akun dan pengaturan hak akses terpisah meski semua izin disalin", () => {
   assert.ok(!menu(user).includes("/cms/pengaturan/hak-akses"));
   assert.ok(menu({ ...user, role: "superadmin" }).includes("/cms/pengaturan/hak-akses"));
   assert.deepEqual(roleGrant("superadmin", null, [])?.perms, allPermissions);
+  assert.deepEqual(roleGrant("superadmin", "Administrator Utama", []), { label: "Administrator Utama", perms: allPermissions });
+  assert.equal(roleGrant("operator_opd", "Operator Wilayah", null)?.label, "Operator Wilayah");
+  assert.deepEqual(roleGrant("operator_opd", "Operator Wilayah", null)?.perms, roleGrant("operator_opd", null, null)?.perms);
+});
+
+test("pengajuan akun memiliki izin dan menu tersendiri", () => {
+  const reviewer = actor("accountRequests");
+  assert.ok(can.reviewAccountRequests(reviewer));
+  assert.ok(menu(reviewer).includes("/cms/pengaturan/pengajuan-akun"));
+  assert.ok(!menu(reviewer).includes("/cms/pengaturan/pengguna"));
+  assert.ok(!menu(reviewer).includes("/cms/pengaturan/hak-akses"));
+  assert.ok(!can.reviewAccountRequests(actor("users")));
+  assert.ok(!defaultGrants.admin.includes("accountRequests"));
+  assert.ok(defaultGrants.superadmin.includes("accountRequests"));
+  assert.deepEqual(read(storedPermissions(["accountRequests"])), ["accountRequests"]);
+  assert.ok(canAssignRole(reviewer, "kustom_uji", ["accountRequests"]));
+  assert.ok(!canAssignRole(reviewer, "admin", ["users"]));
+  assert.ok(!canAssignRole(reviewer, "superadmin", []));
+  assert.ok(canAssignRole({ ...reviewer, role: "superadmin" }, "admin", ["users"]));
 });
 
 test("pengelola OPD tanpa izin periode hanya dapat mengubah periode aktif dalam sesi", () => {

@@ -142,6 +142,17 @@ export async function setUserActive(id: string, active: boolean) {
   if (!active) await revokeUserSessions(id);
 }
 
+export async function deleteUser(id: string) {
+  try {
+    const { rowCount } = await db().query("delete from users where id = $1", [id]);
+    if (!rowCount) throw new Error("Akun tidak ditemukan.");
+  } catch (error) {
+    if ((error as { code?: string }).code === "23503")
+      throw new Error("Akun memiliki riwayat data dan tidak dapat dihapus. Nonaktifkan akun untuk mencabut aksesnya.");
+    throw error;
+  }
+}
+
 /** Reset oleh admin: sesi akun itu di semua perangkat dicabut dan sandi sementara wajib diganti saat masuk. */
 export async function resetPassword(id: string) {
   const password = temporaryPassword();

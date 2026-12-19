@@ -45,7 +45,7 @@ async function login(email: string, password: string, callbackUrl = `${BASE}/cms
     method: "POST",
     redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: BASE },
-    body: new URLSearchParams({ email, password, csrfToken, callbackUrl }),
+    body: new URLSearchParams({ email, password, period, csrfToken, callbackUrl }),
   });
   cookie = cookieHeader(res, cookie);
   const setCookie = res.headers.getSetCookie().find((c) => /(spbe\.sid|session-token)=/.test(c)) ?? "";
@@ -105,6 +105,8 @@ async function callAction(action: (typeof actions)[number], cookie?: string, ori
 
 const db = new pg.Client({ connectionString: DB_URL, ssl: false });
 await db.connect();
+const { rows: [activePeriod] } = await db.query<{ name: string }>("select name from architecture_periods where is_active limit 1");
+const period = activePeriod.name;
 
 try {
   // ---- 1. tanpa login -----------------------------------------------------------------------------------------

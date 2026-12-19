@@ -14,6 +14,7 @@ Superadmin mengatur izin tiap peran di **Pengaturan → Hak Akses**. Pengguna ya
 | Peta Rencana | Daftar kegiatan tetap bisa dibaca semua pengguna CMS. Kelola kegiatan, Indikator & Target, Muatan, impor, dan ekspor memiliki izin masing-masing. Ekspor kegiatan mengikuti cakupan OPD. Muatan berlaku lintas periode. |
 | Perangkat Daerah | Izin ini mengatur master OPD, termasuk penggabungan. Tanpa izin periode, perubahan hanya tersedia saat periode sesi sama dengan periode aktif. |
 | Periode Arsitektur | Pengelola dapat menambah dan berganti periode. Aktivasi dan penghapusan periode khusus Superadmin. |
+| Pengajuan Akun | Izin tersendiri untuk meninjau, menyetujui, dan menolak pengajuan. Peninjau hanya dapat menetapkan peran dengan izin yang tidak melebihi izinnya sendiri; Superadmin tetap tidak dapat diberikan melalui pengajuan. |
 
 Untuk mengusulkan kegiatan dari temuan, mengimpor temuan ke Peta Rencana, atau menolak usulan, aktifkan **Kelola temuan dan pindai gap** serta **Kelola kegiatan Peta Rencana**. Izin impor Excel Peta Rencana berlaku untuk unggahan berkas, termasuk pembaruan kegiatan.
 

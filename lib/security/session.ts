@@ -15,12 +15,15 @@ function db() {
 }
 
 /** Sesi baru saat login berhasil; id acak 256-bit dikembalikan untuk disimpan di JWT. Galat dilempar (login gagal-tertutup). */
-export async function createSession(userId: string, { ip, userAgent }: { ip: string; userAgent: string | null }) {
+export async function createSession(user: { id: string; email: string; password_hash: string }, { ip, userAgent }: { ip: string; userAgent: string | null }) {
   const sid = randomBytes(32).toString("base64url");
-  await db().query(
-    "insert into sessions (id, user_id, expires_at, ip, user_agent) values ($1, $2, now() + make_interval(secs => $3), $4, $5)",
-    [sessionHash(sid), userId, SESSION_MAX_AGE_SEC, ip === "unknown" ? null : ip, userAgent?.slice(0, 300) ?? null],
+  const { rowCount } = await db().query(
+    `insert into sessions (id, user_id, expires_at, ip, user_agent)
+     select $1, id, now() + make_interval(secs => $3), $4, $5 from users
+     where id = $2 and active and email = $6 and password_hash = $7`,
+    [sessionHash(sid), user.id, SESSION_MAX_AGE_SEC, ip === "unknown" ? null : ip, userAgent?.slice(0, 300) ?? null, user.email, user.password_hash],
   );
+  if (!rowCount) throw new Error("Akun berubah selama login.");
   // Bersihkan sesi lama sesekali agar tabel tidak tumbuh terus (tanpa cron).
   if (Math.random() < 0.05) void db().query("delete from sessions where expires_at < now() - interval '7 days'").catch(() => undefined);
   return sid;
